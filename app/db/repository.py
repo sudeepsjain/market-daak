@@ -85,6 +85,8 @@ async def mark_order_paid(
     order = await get_order_by_razorpay_id(session, razorpay_order_id)
     if order is None:
         return None
+    if order.status != OrderStatus.PENDING:
+        return None  # already paid/delivered — duplicate webhook, skip
     order.status = OrderStatus.PAID
     order.razorpay_payment_id = razorpay_payment_id
     order.paid_at = datetime.now(timezone.utc)

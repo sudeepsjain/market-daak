@@ -5,6 +5,7 @@ Runs both the FastAPI web server and the Telegram bot in the same process,
 so only one Railway service is needed.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -104,39 +105,39 @@ async def razorpay_webhook(request: Request):
         payment = payload["payload"]["payment"]["entity"]
         razorpay_payment_id = payment["id"]
         notes = payment.get("notes", {})
-
-        # Payment Links set our order ID in notes; payment.order_id is Razorpay's
-        # internal order for the link (different from the order we created).
         razorpay_order_id = notes.get("razorpay_order_id") or payment.get("order_id")
         telegram_id = int(notes.get("telegram_id", 0))
 
-        logger.info("Webhook notes: %s | order_id field: %s", notes, payment.get("order_id"))
-
         if not razorpay_order_id or not telegram_id:
             logger.error("Missing order_id or telegram_id in webhook payload")
-            return Response(status_code=200)  # ack to Razorpay
-
-        async with get_session() as session:
-            order = await mark_order_paid(session, razorpay_order_id, razorpay_payment_id)
-
-            if order is None:
-                logger.error("Order not found for razorpay_order_id=%s", razorpay_order_id)
-                return Response(status_code=200)
-
-            # Generate and deliver the report
-            language = getattr(order, "language", "english") or "english"
-            try:
-                html_bytes = await generate_report(order.ticker, order.tier, language)
-                await _send_report_to_telegram(telegram_id, order.ticker, order.tier, language, html_bytes)
-                await mark_order_delivered(session, order.id)
-                await record_report(session, order.id, telegram_id, order.ticker, order.tier)
-                logger.info("Report delivered to telegram_id=%d for %s", telegram_id, order.ticker)
-            except Exception as exc:
-                logger.exception("Failed to generate/deliver report: %s", exc)
-                # Notify user of failure
-                await _notify_failure(telegram_id, order.ticker)
+        else:
+            # Respond to Razorpay immediately — report generation takes >5s
+            # and Razorpay retries if we don't ack within its timeout.
+            asyncio.create_task(
+                _deliver_report(razorpay_order_id, razorpay_payment_id, telegram_id)
+            )
 
     return Response(status_code=200)
+
+
+async def _deliver_report(razorpay_order_id: str, razorpay_payment_id: str, telegram_id: int):
+    """Generate and deliver the report. Runs as a background task after webhook ack."""
+    async with get_session() as session:
+        order = await mark_order_paid(session, razorpay_order_id, razorpay_payment_id)
+        if order is None:
+            logger.info("Order %s not found or already processed — skipping", razorpay_order_id)
+            return
+
+        language = getattr(order, "language", "english") or "english"
+        try:
+            html_bytes = await generate_report(order.ticker, order.tier, language)
+            await _send_report_to_telegram(telegram_id, order.ticker, order.tier, language, html_bytes)
+            await mark_order_delivered(session, order.id)
+            await record_report(session, order.id, telegram_id, order.ticker, order.tier)
+            logger.info("Report delivered to telegram_id=%d for %s", telegram_id, order.ticker)
+        except Exception as exc:
+            logger.exception("Failed to generate/deliver report: %s", exc)
+            await _notify_failure(telegram_id, order.ticker)
 
 
 # ── Kite Auth Callback (one-time, during setup) ───────────────────────────────
