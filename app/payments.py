@@ -57,7 +57,7 @@ def create_payment_link(
         "description": description,
         "reference_id": order["id"],
         "notify": {"sms": False, "email": False},
-        "callback_url": f"{settings.webhook_base_url}/webhook/razorpay",
+        "callback_url": "https://t.me/MarketDaakBot",
         "callback_method": "get",
         "notes": {
             "ticker": ticker,
