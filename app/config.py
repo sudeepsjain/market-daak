@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     razorpay_key_id: str
     razorpay_key_secret: str
 
-    webhook_base_url: str
+    webhook_base_url: str = ""
     database_url: str = "sqlite+aiosqlite:///./stockbot.db"
 
     class Config:
