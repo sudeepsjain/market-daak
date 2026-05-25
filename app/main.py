@@ -103,8 +103,14 @@ async def razorpay_webhook(request: Request):
     if event == "payment.captured":
         payment = payload["payload"]["payment"]["entity"]
         razorpay_payment_id = payment["id"]
-        razorpay_order_id = payment.get("order_id")
-        telegram_id = int(payment.get("notes", {}).get("telegram_id", 0))
+        notes = payment.get("notes", {})
+
+        # Payment Links set our order ID in notes; payment.order_id is Razorpay's
+        # internal order for the link (different from the order we created).
+        razorpay_order_id = notes.get("razorpay_order_id") or payment.get("order_id")
+        telegram_id = int(notes.get("telegram_id", 0))
+
+        logger.info("Webhook notes: %s | order_id field: %s", notes, payment.get("order_id"))
 
         if not razorpay_order_id or not telegram_id:
             logger.error("Missing order_id or telegram_id in webhook payload")
