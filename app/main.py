@@ -222,7 +222,7 @@ async def _notify_failure(telegram_id: int, ticker: str):
     message = (
         f"⚠️ Sorry, we hit an error generating your {ticker} report. "
         f"Your payment has been recorded and we'll deliver the report shortly. "
-        f"Contact @Market DaakSupport if this persists."
+        f"Contact @MarketDaakBot if this persists."
     )
     async with httpx.AsyncClient() as client:
         await client.post(
