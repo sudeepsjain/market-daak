@@ -211,7 +211,7 @@ async def _send_report_to_telegram(
             f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendDocument",
             data={"chat_id": telegram_id, "caption": caption},
             files={"document": (f"{ticker}_report.html", html_bytes, "text/html")},
-            timeout=30,
+            timeout=httpx.Timeout(connect=10, read=120, write=120, pool=10),
         )
         response.raise_for_status()
 
