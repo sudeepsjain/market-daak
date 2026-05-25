@@ -1,11 +1,8 @@
 """
-FastAPI application — webhook receiver + health endpoints.
+FastAPI application — webhook receiver + health endpoints + embedded Telegram bot.
 
-The Telegram bot runs as a separate process (bot.py).
-This FastAPI app handles:
-  1. Razorpay webhook (payment.captured event)
-  2. Health check
-  3. Kite auth callback (one-time token exchange)
+Runs both the FastAPI web server and the Telegram bot in the same process,
+so only one Railway service is needed.
 """
 
 import hashlib
@@ -24,14 +21,47 @@ from app.report import generate_report
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
 
+_bot_application = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _bot_application
     init_db(settings.database_url)
     await create_tables()
-    logger.info("Market Daak API started.")
+
+    _bot_application = await _start_bot()
+    logger.info("Market Daak API + bot started.")
     yield
+
+    if _bot_application:
+        await _stop_bot(_bot_application)
     logger.info("Market Daak API shutting down.")
+
+
+async def _start_bot():
+    from telegram.ext import Application, CommandHandler, MessageHandler, filters
+    from bot import cmd_start, cmd_help, cmd_report, cmd_cancel, unknown_command
+
+    application = Application.builder().token(settings.telegram_bot_token).build()
+    application.add_handler(CommandHandler("start", cmd_start))
+    application.add_handler(CommandHandler("help", cmd_help))
+    application.add_handler(CommandHandler("report", cmd_report))
+    application.add_handler(CommandHandler("cancel", cmd_cancel))
+    application.add_handler(MessageHandler(filters.COMMAND, unknown_command))
+
+    await application.initialize()
+    await application.start()
+    await application.updater.start_polling(drop_pending_updates=True)
+    logger.info("Telegram bot polling started.")
+    return application
+
+
+async def _stop_bot(application):
+    await application.updater.stop()
+    await application.stop()
+    await application.shutdown()
+    logger.info("Telegram bot stopped.")
 
 
 app = FastAPI(title="Market Daak API", lifespan=lifespan)
