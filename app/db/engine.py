@@ -13,9 +13,12 @@ _session_factory: async_sessionmaker | None = None
 
 def init_db(database_url: str) -> None:
     global _engine, _session_factory
+    # Railway provides postgresql:// — SQLAlchemy async needs postgresql+asyncpg://
+    if database_url.startswith("postgresql://"):
+        database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
     _engine = create_async_engine(database_url, echo=False)
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
-    logger.info("Database engine initialised: %s", database_url.split("///")[0])
+    logger.info("Database engine initialised: %s", database_url.split("://")[0])
 
 
 async def create_tables() -> None:

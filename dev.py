@@ -125,7 +125,7 @@ async def main():
         filters,
     )
     from bot import (
-        cmd_start, cmd_help, cmd_report, cmd_cancel, cmd_status, unknown_command,
+        cmd_start, cmd_help, cmd_report, cmd_cancel, unknown_command,
     )
 
     app = Application.builder().token(settings.telegram_bot_token).build()
@@ -133,6 +133,7 @@ async def main():
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("report", cmd_report))
     app.add_handler(CommandHandler("cancel", cmd_cancel))
+    # Note: /status handler removed — add back if you implement cmd_status in bot.py
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(MessageHandler(filters.COMMAND, unknown_command))
 

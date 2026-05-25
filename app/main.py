@@ -107,11 +107,7 @@ async def razorpay_webhook(request: Request):
 
 @app.get("/kite/callback")
 async def kite_callback(request_token: str):
-    """
-    Exchange Kite request_token for access_token.
-    Visit this URL after authorizing in Kite developer console.
-    Copy the access_token into your .env file.
-    """
+    """Exchange Kite request_token for access_token (visit in browser after Kite login)."""
     from kiteconnect import KiteConnect
     kite = KiteConnect(api_key=settings.kite_api_key)
     try:
@@ -120,11 +116,38 @@ async def kite_callback(request_token: str):
         return HTMLResponse(
             f"<h2>Kite Auth Successful</h2>"
             f"<p>Access token: <code>{access_token}</code></p>"
-            f"<p>Add this to your <code>.env</code> as <code>KITE_ACCESS_TOKEN={access_token}</code></p>"
-            f"<p>This token expires at midnight IST. Refresh it daily (or automate via cron).</p>"
+            f"<p>Update <code>KITE_ACCESS_TOKEN</code> in Railway → Variables, then redeploy.</p>"
+            f"<p>Token expires at midnight IST — refresh daily.</p>"
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ── Kite token hot-reload (daily maintenance without full redeploy) ───────────
+
+@app.post("/admin/kite-token")
+async def update_kite_token(request: Request):
+    """
+    Update the in-memory Kite access token without redeploying.
+
+    POST with header  X-Admin-Secret: <your RAZORPAY_KEY_SECRET>
+    Body JSON:        {"access_token": "new_token_here"}
+
+    Use refresh_kite_token.py --push to call this automatically.
+    """
+    secret = request.headers.get("X-Admin-Secret", "")
+    if not hmac.compare_digest(secret, settings.razorpay_key_secret):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    body = await request.json()
+    new_token = body.get("access_token", "").strip()
+    if not new_token:
+        raise HTTPException(status_code=400, detail="access_token required")
+
+    from app.data.kite import set_access_token
+    set_access_token(new_token)
+    logger.info("Kite access token updated via admin endpoint")
+    return {"status": "ok"}
 
 
 # ── Internal helpers ─────────────────────────────────────────────────────────

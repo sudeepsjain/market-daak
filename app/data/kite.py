@@ -13,13 +13,24 @@ from kiteconnect import KiteConnect
 
 logger = logging.getLogger(__name__)
 
+# Hot-reloadable token — updated by /admin/kite-token without a redeploy
+_access_token_override: str | None = None
+
+
+def set_access_token(token: str) -> None:
+    """Override the Kite access token in memory (survives until next restart)."""
+    global _access_token_override
+    _access_token_override = token
+    logger.info("Kite access token updated in memory")
+
 
 def get_kite() -> KiteConnect:
     """Return an authenticated KiteConnect instance."""
     from app.config import settings
 
+    token = _access_token_override or settings.kite_access_token
     kite = KiteConnect(api_key=settings.kite_api_key)
-    kite.set_access_token(settings.kite_access_token)
+    kite.set_access_token(token)
     return kite
 
 
