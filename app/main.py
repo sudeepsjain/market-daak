@@ -1,0 +1,172 @@
+"""
+FastAPI application — webhook receiver + health endpoints.
+
+The Telegram bot runs as a separate process (bot.py).
+This FastAPI app handles:
+  1. Razorpay webhook (payment.captured event)
+  2. Health check
+  3. Kite auth callback (one-time token exchange)
+"""
+
+import hashlib
+import hmac
+import json
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse
+
+from app.config import settings, TIER_LABELS
+from app.db import create_tables, get_session, init_db, mark_order_delivered, mark_order_paid, get_order_by_razorpay_id, record_report
+from app.report import generate_report
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db(settings.database_url)
+    await create_tables()
+    logger.info("Market Daak API started.")
+    yield
+    logger.info("Market Daak API shutting down.")
+
+
+app = FastAPI(title="Market Daak API", lifespan=lifespan)
+
+
+# ── Health ───────────────────────────────────────────────────────────────────
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+# ── Razorpay Webhook ─────────────────────────────────────────────────────────
+
+@app.post("/webhook/razorpay")
+async def razorpay_webhook(request: Request):
+    """
+    Handle Razorpay server-to-server webhook.
+    Event we care about: payment.captured
+    """
+    body = await request.body()
+    signature = request.headers.get("x-razorpay-signature", "")
+
+    # Verify signature
+    expected = hmac.new(
+        settings.razorpay_key_secret.encode("utf-8"),
+        body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected, signature):
+        logger.warning("Invalid Razorpay webhook signature")
+        raise HTTPException(status_code=400, detail="Invalid signature")
+
+    payload = json.loads(body)
+    event = payload.get("event")
+    logger.info("Razorpay webhook received: %s", event)
+
+    if event == "payment.captured":
+        payment = payload["payload"]["payment"]["entity"]
+        razorpay_payment_id = payment["id"]
+        razorpay_order_id = payment.get("order_id")
+        telegram_id = int(payment.get("notes", {}).get("telegram_id", 0))
+
+        if not razorpay_order_id or not telegram_id:
+            logger.error("Missing order_id or telegram_id in webhook payload")
+            return Response(status_code=200)  # ack to Razorpay
+
+        async with get_session() as session:
+            order = await mark_order_paid(session, razorpay_order_id, razorpay_payment_id)
+
+            if order is None:
+                logger.error("Order not found for razorpay_order_id=%s", razorpay_order_id)
+                return Response(status_code=200)
+
+            # Generate and deliver the report
+            language = getattr(order, "language", "english") or "english"
+            try:
+                html_bytes = await generate_report(order.ticker, order.tier, language)
+                await _send_report_to_telegram(telegram_id, order.ticker, order.tier, language, html_bytes)
+                await mark_order_delivered(session, order.id)
+                await record_report(session, order.id, telegram_id, order.ticker, order.tier)
+                logger.info("Report delivered to telegram_id=%d for %s", telegram_id, order.ticker)
+            except Exception as exc:
+                logger.exception("Failed to generate/deliver report: %s", exc)
+                # Notify user of failure
+                await _notify_failure(telegram_id, order.ticker)
+
+    return Response(status_code=200)
+
+
+# ── Kite Auth Callback (one-time, during setup) ───────────────────────────────
+
+@app.get("/kite/callback")
+async def kite_callback(request_token: str):
+    """
+    Exchange Kite request_token for access_token.
+    Visit this URL after authorizing in Kite developer console.
+    Copy the access_token into your .env file.
+    """
+    from kiteconnect import KiteConnect
+    kite = KiteConnect(api_key=settings.kite_api_key)
+    try:
+        data = kite.generate_session(request_token, api_secret=settings.kite_api_secret)
+        access_token = data["access_token"]
+        return HTMLResponse(
+            f"<h2>Kite Auth Successful</h2>"
+            f"<p>Access token: <code>{access_token}</code></p>"
+            f"<p>Add this to your <code>.env</code> as <code>KITE_ACCESS_TOKEN={access_token}</code></p>"
+            f"<p>This token expires at midnight IST. Refresh it daily (or automate via cron).</p>"
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ── Internal helpers ─────────────────────────────────────────────────────────
+
+async def _send_report_to_telegram(
+    telegram_id: int,
+    ticker: str,
+    tier: str,
+    language: str,
+    html_bytes: bytes,
+):
+    """Send the HTML report to the user via Telegram Bot API."""
+    import httpx
+    from app.config import SUPPORTED_LANGUAGES
+
+    lang_note = f" • {SUPPORTED_LANGUAGES[language]}" if language in SUPPORTED_LANGUAGES else ""
+    caption = (
+        f"📊 Your {ticker} report ({TIER_LABELS[tier]}{lang_note}) is ready!\n\n"
+        f"⚠️ Not investment advice. Data is for informational purposes only."
+    )
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendDocument",
+            data={"chat_id": telegram_id, "caption": caption},
+            files={"document": (f"{ticker}_report.html", html_bytes, "text/html")},
+            timeout=30,
+        )
+        response.raise_for_status()
+
+
+async def _notify_failure(telegram_id: int, ticker: str):
+    """Notify user if report generation fails."""
+    import httpx
+    message = (
+        f"⚠️ Sorry, we hit an error generating your {ticker} report. "
+        f"Your payment has been recorded and we'll deliver the report shortly. "
+        f"Contact @Market DaakSupport if this persists."
+    )
+    async with httpx.AsyncClient() as client:
+        await client.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
+            json={"chat_id": telegram_id, "text": message},
+            timeout=10,
+        )
