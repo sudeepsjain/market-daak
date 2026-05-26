@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse
 
 from app.config import settings, TIER_LABELS
 from app.db import create_tables, get_session, init_db, mark_order_delivered, mark_order_failed, mark_order_paid, get_order_by_razorpay_id, record_report
+from app.landing import landing_page_html
 from app.report import generate_report
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,13 @@ async def _stop_bot(application):
 
 
 app = FastAPI(title="Market Daak API", lifespan=lifespan)
+
+
+# ── Landing page ─────────────────────────────────────────────────────────────
+
+@app.get("/", response_class=HTMLResponse)
+async def landing():
+    return HTMLResponse(content=landing_page_html())
 
 
 # ── Health ───────────────────────────────────────────────────────────────────
