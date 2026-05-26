@@ -104,6 +104,13 @@ async def mark_order_delivered(session: AsyncSession, order_id: int) -> None:
     await session.commit()
 
 
+async def mark_order_failed(session: AsyncSession, order_id: int) -> None:
+    await session.execute(
+        update(Order).where(Order.id == order_id).values(status=OrderStatus.FAILED)
+    )
+    await session.commit()
+
+
 async def expire_order(session: AsyncSession, order_id: int) -> None:
     await session.execute(
         update(Order).where(Order.id == order_id).values(status=OrderStatus.EXPIRED)

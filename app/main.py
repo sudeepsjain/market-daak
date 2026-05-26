@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 from app.config import settings, TIER_LABELS
-from app.db import create_tables, get_session, init_db, mark_order_delivered, mark_order_paid, get_order_by_razorpay_id, record_report
+from app.db import create_tables, get_session, init_db, mark_order_delivered, mark_order_failed, mark_order_paid, get_order_by_razorpay_id, record_report
 from app.report import generate_report
 
 logger = logging.getLogger(__name__)
@@ -137,7 +137,9 @@ async def _deliver_report(razorpay_order_id: str, razorpay_payment_id: str, tele
             logger.info("Report delivered to telegram_id=%d for %s", telegram_id, order.ticker)
         except Exception as exc:
             logger.exception("Failed to generate/deliver report: %s", exc)
-            await _notify_failure(telegram_id, order.ticker)
+            await mark_order_failed(session, order.id)
+            refunded = await _issue_refund(order.razorpay_payment_id, order.amount_paise, order.ticker)
+            await _notify_failure(telegram_id, order.ticker, refunded)
 
 
 # ── Kite Auth Callback (one-time, during setup) ───────────────────────────────
@@ -216,14 +218,39 @@ async def _send_report_to_telegram(
         response.raise_for_status()
 
 
-async def _notify_failure(telegram_id: int, ticker: str):
+async def _issue_refund(razorpay_payment_id: str | None, amount_paise: int, ticker: str) -> bool:
+    """Attempt a Razorpay refund. Returns True if successful."""
+    if not razorpay_payment_id:
+        logger.warning("No payment ID — cannot refund for %s", ticker)
+        return False
+    try:
+        from app.payments import create_refund
+        import asyncio
+        refund = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: create_refund(razorpay_payment_id, amount_paise)
+        )
+        logger.info("Refund issued: %s for payment %s (%s)", refund.get("id"), razorpay_payment_id, ticker)
+        return True
+    except Exception as exc:
+        logger.exception("Refund failed for payment %s: %s", razorpay_payment_id, exc)
+        return False
+
+
+async def _notify_failure(telegram_id: int, ticker: str, refunded: bool = False):
     """Notify user if report generation fails."""
     import httpx
-    message = (
-        f"⚠️ Sorry, we hit an error generating your {ticker} report. "
-        f"Your payment has been recorded and we'll deliver the report shortly. "
-        f"Contact @MarketDaakBot if this persists."
-    )
+    if refunded:
+        message = (
+            f"⚠️ Sorry, we hit an error generating your {ticker} report. "
+            f"Your payment has been fully refunded — it should reflect within 5–7 business days. "
+            f"Contact @MarketDaakBot if you have questions."
+        )
+    else:
+        message = (
+            f"⚠️ Sorry, we hit an error generating your {ticker} report. "
+            f"Your payment has been recorded and we'll deliver the report or refund shortly. "
+            f"Contact @MarketDaakBot if this persists."
+        )
     async with httpx.AsyncClient() as client:
         await client.post(
             f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",

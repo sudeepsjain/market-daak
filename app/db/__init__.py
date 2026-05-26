@@ -7,6 +7,7 @@ from app.db.repository import (
     get_pending_order,
     mark_order_paid,
     mark_order_delivered,
+    mark_order_failed,
     expire_order,
     record_report,
 )
@@ -16,5 +17,5 @@ __all__ = [
     "init_db", "create_tables", "get_session",
     "upsert_user", "create_order", "get_order_by_razorpay_id",
     "get_pending_order", "mark_order_paid", "mark_order_delivered",
-    "expire_order", "record_report",
+    "mark_order_failed", "expire_order", "record_report",
 ]

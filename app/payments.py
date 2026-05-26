@@ -88,6 +88,12 @@ def verify_webhook_signature(payload_body: bytes, signature: str, secret: str) -
     return hmac.compare_digest(expected, signature)
 
 
+def create_refund(razorpay_payment_id: str, amount_paise: int) -> dict:
+    """Issue a full refund for a captured payment."""
+    client = get_razorpay_client()
+    return client.payment.refund(razorpay_payment_id, {"amount": amount_paise})
+
+
 def verify_payment_signature(
     razorpay_order_id: str,
     razorpay_payment_id: str,
