@@ -1,9 +1,11 @@
 """
 AI Summary — Claude Haiku (cheapest Anthropic model).
 
-Tier-aware: basic = 1 sentence, full = 4-5 sentences, deep = 8-10 sentences.
+Returns a structured dict with summary, characterization, pros, cons, verdict.
+All tiers generate pros/cons (Basic shows them locked/blurred in the report).
 """
 
+import json
 import logging
 
 import anthropic
@@ -14,34 +16,48 @@ _SYSTEM = (
     "You are a concise financial data analyst summarizing NSE stock data for Indian retail traders. "
     "Write in plain English. No jargon. Do NOT say buy, sell, hold, or recommend anything. "
     "Do NOT make price predictions. Only summarize what the data shows. "
-    "No sign-off, no disclaimer at the end."
+    "Respond ONLY with a valid JSON object — no markdown, no commentary outside the JSON."
 )
 
-_TEMPLATES = {
+_TIER_CFG = {
     "basic": {
-        "instructions": "Write exactly 1 sentence summarizing the key signal from the price and technical data.",
-        "max_tokens": 80,
+        "summary_inst": (
+            "Write 2-3 sentences summarizing the key technical signal from the price and volume data. "
+            "Mention the RSI reading and what it implies, and note the volume signal."
+        ),
+        "max_tokens": 700,
     },
     "full": {
-        "instructions": (
-            "Write 4-5 sentences covering: (1) price momentum and trend, "
-            "(2) key technical reading, (3) fundamental snapshot, "
-            "(4) news sentiment, (5) F&O signal if available."
+        "summary_inst": (
+            "Write 5-7 sentences covering: (1) price momentum and trend direction with specific MA context, "
+            "(2) RSI reading and what it implies for short-term momentum, "
+            "(3) volume signal and what it says about conviction, "
+            "(4) fundamental snapshot — is the stock cheap or expensive vs sector, "
+            "(5) news sentiment and what it means for near-term price action, "
+            "(6) F&O signal if available — PCR and max pain context, "
+            "(7) one sentence on the overall picture and what to watch. "
+            "Be specific — quote actual numbers from the data."
         ),
-        "max_tokens": 220,
+        "max_tokens": 950,
     },
     "deep": {
-        "instructions": (
-            "Write 8-10 sentences as a full pre-trade dossier: "
-            "(1) overall trend and momentum, (2) RSI + MACD reading, "
-            "(3) volume signal, (4) support/resistance context, "
-            "(5) fundamental health (P/E vs sector, ROE, D/E), "
-            "(6) shareholding and institutional activity, "
-            "(7) news sentiment, (8) F&O positioning, "
-            "(9) key risk flags, (10) summary of the overall picture. "
-            "Be specific with numbers from the data."
+        "summary_inst": (
+            "Write 10-12 sentences as a comprehensive pre-trade dossier for a serious retail investor: "
+            "(1) overall trend strength and momentum — mention specific MAs, "
+            "(2) RSI and MACD reading with exact numbers, "
+            "(3) volume signal — institutional vs retail activity inference, "
+            "(4) support and resistance context — distance from each level, "
+            "(5) fundamental health — P/E vs sector with exact values, ROE vs 15% benchmark, D/E quality, "
+            "(6) revenue and profit growth trajectory from the data, "
+            "(7) shareholding trend — promoter/FII changes and what they signal, "
+            "(8) news sentiment with specific article count breakdown, "
+            "(9) F&O positioning — PCR interpretation, max pain gravity, key OI strikes, "
+            "(10) ADX and Bollinger Bands reading for trend quality and volatility, "
+            "(11) key risk flags — what could go wrong in the next 4-8 weeks, "
+            "(12) final synthesis — what the data as a whole suggests for a patient investor. "
+            "Be specific — quote every number you can. No vague phrases."
         ),
-        "max_tokens": 500,
+        "max_tokens": 1500,
     },
 }
 
@@ -54,17 +70,28 @@ def generate_summary(
     fo: dict | None = None,
     fundamentals: dict | None = None,
     tier: str = "basic",
-) -> str:
+) -> dict:
+    """
+    Generate a structured AI analysis dict:
+    {
+        "summary": str,           # narrative paragraph(s)
+        "characterization": str,  # 2-line plain-English "what does X do"
+        "pros": list[str],        # 4 bullet points
+        "cons": list[str],        # 4 bullet points
+        "verdict": str,           # "BULLISH" | "BEARISH" | "NEUTRAL"
+        "verdict_note": str,      # 1-line supporting note
+    }
+    """
     from app.config import settings
 
-    cfg = _TEMPLATES.get(tier, _TEMPLATES["basic"])
+    cfg = _TIER_CFG.get(tier, _TIER_CFG["basic"])
 
     fo_line = ""
     if fo:
-        fo_line = f"\nF&O: PCR={fo['pcr']} ({fo['pcr_signal']}), Max Pain=₹{fo.get('max_pain', '—')}"
+        fo_line = f"\nF&O: PCR={fo.get('pcr','—')} ({fo.get('pcr_signal','—')}), Max Pain=₹{fo.get('max_pain','—')}"
 
     fund_lines = ""
-    if fundamentals and tier in ("full", "deep"):
+    if fundamentals:
         fund_lines = (
             f"\nFundamentals: P/E={fundamentals.get('pe_ratio','—')} "
             f"(Sector P/E={fundamentals.get('sector_pe','—')}), "
@@ -76,12 +103,10 @@ def generate_summary(
             fund_lines += (
                 f"\nRevenue Growth YoY={fundamentals.get('revenue_growth_yoy','—')}, "
                 f"Profit Growth YoY={fundamentals.get('profit_growth_yoy','—')}"
-                f"\nPromoter Holding={fundamentals.get('promoter_holding','—')} "
-                f"(change: {fundamentals.get('promoter_holding_change','—')}%), "
+                f"\nPromoter={fundamentals.get('promoter_holding','—')} "
+                f"(chg: {fundamentals.get('promoter_holding_change','—')}%), "
                 f"FII={fundamentals.get('fii_holding','—')} "
-                f"(change: {fundamentals.get('fii_holding_change','—')}%), "
-                f"DII={fundamentals.get('dii_holding','—')} "
-                f"(change: {fundamentals.get('dii_holding_change','—')}%)"
+                f"(chg: {fundamentals.get('fii_holding_change','—')}%)"
             )
 
     adx_line = ""
@@ -89,22 +114,50 @@ def generate_summary(
         adx_line = (
             f"\nADX={technicals.get('adx14','—')} ({technicals.get('adx_signal','—')}), "
             f"+DI={technicals.get('plus_di','—')}, -DI={technicals.get('minus_di','—')}"
-            f"\nStochRSI K={technicals.get('stoch_k','—')}, D={technicals.get('stoch_d','—')} "
-            f"({technicals.get('stoch_signal','—')})"
+            f"\nMACD={technicals.get('macd','—')}, Hist={technicals.get('macd_hist','—')} "
+            f"({technicals.get('macd_bias','—')})"
             f"\nBB Upper=₹{technicals.get('bb_upper','—')}, BB Lower=₹{technicals.get('bb_lower','—')}"
-            f"\nMACD={technicals.get('macd','—')}, Signal={technicals.get('macd_signal','—')}, "
-            f"Hist={technicals.get('macd_hist','—')} ({technicals.get('macd_bias','—')})"
         )
 
-    prompt = f"""{cfg['instructions']}
+    data_block = (
+        f"Stock: {ticker}\n"
+        f"CMP: ₹{quote.get('last_price','—')}  |  Change: {quote.get('change_percent','—')}%  "
+        f"|  Prev Close: ₹{quote.get('prev_close','—')}\n"
+        f"52W High: ₹{quote.get('week_high_52','—')}  |  52W Low: ₹{quote.get('week_low_52','—')}\n"
+        f"RSI(14): {technicals.get('rsi14','—')} ({technicals.get('rsi_signal','—')})\n"
+        f"Trend: {technicals.get('trend_signal','—')} — Price vs MA20: {technicals.get('price_vs_ma20','—')}, "
+        f"vs MA50: {technicals.get('price_vs_ma50','—')}\n"
+        f"Volume: {technicals.get('volume_ratio','—')}x 10-day avg ({technicals.get('volume_signal','—')})\n"
+        f"Support: ₹{technicals.get('support','—')}  |  Resistance: ₹{technicals.get('resistance','—')}"
+        f"{adx_line}{fo_line}\n"
+        f"News: {news.get('sentiment_label','—')} "
+        f"({news.get('positive_count',0)} positive, {news.get('negative_count',0)} negative)"
+        f"{fund_lines}"
+    )
 
-Stock: {ticker}
-CMP: ₹{quote['last_price']}  |  Change: {quote['change_percent']}%  |  Prev Close: ₹{quote.get('prev_close','—')}
-RSI(14): {technicals.get('rsi14','—')} ({technicals.get('rsi_signal','—')})
-Trend: Price is {technicals.get('price_vs_ma50','—')} MA50, {technicals.get('price_vs_ma20','—')} MA20 — {technicals.get('trend_signal','—')}
-Volume: {technicals.get('volume_ratio','—')}x 10-day avg ({technicals.get('volume_signal','—')})
-Support: ₹{technicals.get('support','—')}  |  Resistance: ₹{technicals.get('resistance','—')}{adx_line}{fo_line}
-News: {news.get('sentiment_label','—')} ({news.get('positive_count',0)} positive, {news.get('negative_count',0)} negative){fund_lines}"""
+    prompt = f"""{cfg['summary_inst']}
+
+{data_block}
+
+Respond with ONLY this JSON (no extra text, no markdown):
+{{
+  "summary": "<narrative per the instruction above>",
+  "characterization": "<3-5 sentences: what does this company do in plain English, which sector it operates in (e.g. IT services, FMCG, banking), its approximate scale/market position in India, what product or service it is best known for, and one observation about its financial profile visible in the data above>",
+  "verdict": "<BULLISH or BEARISH or NEUTRAL based strictly on the technical data above>",
+  "verdict_note": "<1-2 sentences explaining the verdict with specific data points>",
+  "pros": [
+    "<strength 1: 20-25 words, cite actual numbers from the data above>",
+    "<strength 2: 20-25 words>",
+    "<strength 3: 20-25 words>",
+    "<strength 4: 20-25 words>"
+  ],
+  "cons": [
+    "<risk 1: 20-25 words, cite actual numbers from the data above>",
+    "<risk 2: 20-25 words>",
+    "<risk 3: 20-25 words>",
+    "<risk 4: 20-25 words>"
+  ]
+}}"""
 
     try:
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
@@ -114,24 +167,81 @@ News: {news.get('sentiment_label','—')} ({news.get('positive_count',0)} positi
             system=_SYSTEM,
             messages=[{"role": "user", "content": prompt}],
         )
-        return msg.content[0].text.strip()
+        raw = msg.content[0].text.strip()
+        return _parse_response(raw, ticker, technicals, news, tier)
 
     except Exception as exc:
         logger.warning("AI summary failed: %s — using fallback", exc)
-        return _fallback(ticker, technicals, news, tier)
+        return _fallback_dict(ticker, technicals, news, tier)
 
 
-def _fallback(ticker: str, technicals: dict, news: dict, tier: str) -> str:
+def _parse_response(raw: str, ticker: str, technicals: dict, news: dict, tier: str) -> dict:
+    try:
+        start = raw.find("{")
+        end = raw.rfind("}") + 1
+        if start >= 0 and end > start:
+            data = json.loads(raw[start:end])
+            result = _fallback_dict(ticker, technicals, news, tier)
+            if data.get("summary"):
+                result["summary"] = str(data["summary"])
+            if data.get("characterization"):
+                result["characterization"] = str(data["characterization"])
+            if data.get("verdict") in ("BULLISH", "BEARISH", "NEUTRAL"):
+                result["verdict"] = data["verdict"]
+            if data.get("verdict_note"):
+                result["verdict_note"] = str(data["verdict_note"])
+            if isinstance(data.get("pros"), list):
+                result["pros"] = [str(p) for p in data["pros"][:4]]
+            if isinstance(data.get("cons"), list):
+                result["cons"] = [str(c) for c in data["cons"][:4]]
+            return result
+    except Exception as exc:
+        logger.warning("AI response parse failed: %s", exc)
+    return _fallback_dict(ticker, technicals, news, tier)
+
+
+def _fallback_dict(ticker: str, technicals: dict, news: dict, tier: str) -> dict:
     trend    = technicals.get("trend_signal", "Neutral")
     rsi_sig  = technicals.get("rsi_signal", "Neutral")
+    rsi14    = technicals.get("rsi14", "—")
     news_lbl = news.get("sentiment_label", "Neutral")
-    base = (
-        f"{ticker} is showing a {trend.lower()} technical setup with RSI indicating "
-        f"{rsi_sig.lower()} momentum. "
-        f"Recent news sentiment is {news_lbl.lower()}. "
-        f"Key levels: support ₹{technicals.get('support','—')}, "
-        f"resistance ₹{technicals.get('resistance','—')}."
+    sup      = technicals.get("support", "—")
+    res      = technicals.get("resistance", "—")
+
+    verdict = (
+        "BULLISH" if trend == "Bullish"
+        else "BEARISH" if trend == "Bearish"
+        else "NEUTRAL"
     )
+
     if tier == "basic":
-        return f"{ticker} is {trend.lower()} with RSI at {technicals.get('rsi14','—')} ({rsi_sig.lower()})."
-    return base
+        summary = (
+            f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
+            f"indicating {rsi_sig.lower()} conditions."
+        )
+    else:
+        summary = (
+            f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
+            f"({rsi_sig.lower()}). "
+            f"Recent news sentiment is {news_lbl.lower()}. "
+            f"Key support at ₹{sup} and resistance at ₹{res}."
+        )
+
+    return {
+        "summary": summary,
+        "characterization": f"{ticker} is an NSE-listed stock. Data shown is for informational purposes only.",
+        "verdict": verdict,
+        "verdict_note": f"Based on {trend.lower()} trend signals and RSI at {rsi14}.",
+        "pros": [
+            f"Technical trend is {trend.lower()}",
+            f"RSI at {rsi14} — {rsi_sig.lower()} zone",
+            f"News sentiment is {news_lbl.lower()}",
+            f"Support level at ₹{sup}",
+        ],
+        "cons": [
+            "Data limited to available sources",
+            "Past technicals do not guarantee future performance",
+            f"Resistance at ₹{res} may cap upside",
+            "Always verify with fundamentals before acting",
+        ],
+    }
