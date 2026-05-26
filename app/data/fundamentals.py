@@ -1,14 +1,15 @@
 """
-Fundamentals scraper — Screener.in.
+Fundamentals scraper — Screener.in + yfinance + Tickertape.
 
 Data pulled:
-  market_cap, pe_ratio, sector_pe, book_value,
-  dividend_yield, roe, roce, debt_to_equity,
-  revenue_growth_yoy, profit_growth_yoy,
+  market_cap, pe_ratio, sector_pe, book_value, dividend_yield,
+  roe, roce, debt_to_equity, revenue_growth_yoy, profit_growth_yoy,
   face_value, promoter_holding, eps, current_ratio,
   fii_holding, dii_holding (with quarter changes),
-  peers (top 3 sector peers),
-  mf_holdings (top 5 MFs if available),
+  peers — from Screener.in industry comparison page (top 5 peers by market cap),
+  mf_breakdown — aggregate institutional ownership from Tickertape,
+  company_description — long business summary from yfinance,
+  week_52_high / week_52_low — 52-week range from yfinance,
   corporate_events (upcoming result/dividend dates if available)
 """
 
@@ -53,14 +54,18 @@ def get_fundamentals(ticker: str) -> dict:
     _parse_pl(soup, result)
     _parse_shareholding(soup, result)
     _parse_sector_pe(soup, result)
-    _parse_peers(soup, result)
-    _parse_mf_holdings(soup, result)
+    _parse_peers_via_industry_page(soup, result, ticker)
     _parse_corporate_events(soup, result)
 
+    # Supplementary sources
+    _fetch_yf_extras(ticker, result)
+    _fetch_tickertape_holdings(ticker, result)
+
     logger.info(
-        "Fundamentals for %s — P/E: %s  ROE: %s  D/E: %s  FII: %s  DII: %s",
+        "Fundamentals for %s — P/E: %s  ROE: %s  D/E: %s  FII: %s  DII: %s  52W: %s–%s",
         ticker, result["pe_ratio"], result["roe"], result["debt_to_equity"],
         result["fii_holding"], result["dii_holding"],
+        result.get("week_52_high"), result.get("week_52_low"),
     )
     return result
 
@@ -217,93 +222,163 @@ def _parse_sector_pe(soup: BeautifulSoup, result: dict):
             result["sector_pe"] = str(val)
 
 
-def _parse_peers(soup: BeautifulSoup, result: dict):
+def _parse_peers_via_industry_page(soup: BeautifulSoup, result: dict, ticker: str):
     """
-    Parse the peers comparison table. Columns vary by company but typically:
-    Name | CMP | P/E | Market Cap | Div Yld | NP Qtr | Qtr Profit Var | Sales Qtr | Qtr Sales Var | ROCE
-    We grab the first 3 peer rows and extract what we can.
+    Fetch peer comparison data from the Screener.in industry comparison page.
+
+    The company page loads peers via JavaScript, but the industry market page
+    (linked from #peers section with title="Industry") has a static HTML table
+    with: Name, CMP, P/E, Market Cap, NP Qtr, Qtr Profit Var%, Sales Qtr,
+    Qtr Sales Var%, ROCE%.
     """
-    peers_section = soup.select_one("#peers")
+    peers_section = soup.find(id="peers")
     if not peers_section:
         return
 
-    # Get column headers to map positions
-    headers = [th.get_text(strip=True).lower() for th in peers_section.select("thead th")]
+    industry_link = peers_section.find("a", attrs={"title": "Industry"})
+    if not industry_link:
+        return
 
-    def _col(name_fragments):
+    industry_url = f"https://www.screener.in{industry_link['href']}"
+    try:
+        resp = httpx.get(industry_url, headers=_HEADERS, timeout=12, follow_redirects=True)
+        if resp.status_code != 200:
+            return
+        isoup = BeautifulSoup(resp.text, "html.parser")
+        table = isoup.find("table")
+        if not table:
+            return
+    except Exception as exc:
+        logger.warning("Industry page fetch failed (%s): %s", industry_url, exc)
+        return
+
+    # Headers are duplicated (table repeated in HTML) — only use first half
+    raw_hdrs = [th.get_text(strip=True).lower() for th in table.select("thead th")]
+    n = len(raw_hdrs) // 2 if len(raw_hdrs) > 5 else len(raw_hdrs)
+    headers = raw_hdrs[:n]
+
+    def _col(fragments):
         for i, h in enumerate(headers):
-            if any(f in h for f in name_fragments):
+            if any(f in h for f in fragments):
                 return i
         return None
 
-    col_name  = 0
-    col_pe    = _col(["p/e", "pe"])
-    col_roe   = _col(["roe"])
-    col_roce  = _col(["roce"])
-    col_rev   = _col(["sales var", "revenue var", "qtr sales var"])
-    col_mcap  = _col(["market cap", "mkt cap"])
+    col_pe          = _col(["p/e"])
+    col_mcap        = _col(["mar cap", "mkt cap", "market cap"])
+    col_roce        = _col(["roce"])
+    col_sales_var   = _col(["qtr sales var", "sales var"])
+    col_profit_var  = _col(["qtr profit var", "profit var"])
 
+    ticker_upper = ticker.upper()
     peer_list = []
-    for row in peers_section.select("tbody tr")[:4]:
+
+    for row in table.select("tbody tr"):
         cells = row.select("td")
-        if not cells:
+        if len(cells) < 2:
             continue
-        name = cells[col_name].get_text(strip=True) if col_name < len(cells) else "—"
+        name = cells[1].get_text(strip=True)
         if not name or name.lower() in ("median", ""):
+            continue
+        # Skip the stock itself (check name link href)
+        name_link = cells[1].find("a")
+        href = (name_link.get("href", "") if name_link else "").upper()
+        if ticker_upper in href:
             continue
 
         def _get(col):
             if col is not None and col < len(cells):
-                return cells[col].get_text(strip=True).replace(",", "") or "—"
+                v = cells[col].get_text(strip=True).replace(",", "")
+                return v if v else "—"
             return "—"
 
         peer_list.append({
-            "name":     name,
-            "pe":       _get(col_pe),
-            "roe":      _get(col_roe),
-            "roce":     _get(col_roce),
-            "rev_var":  _get(col_rev),
-            "mcap":     _get(col_mcap),
+            "name":        name,
+            "pe":          _get(col_pe),
+            "mcap":        _get(col_mcap),
+            "roce":        _get(col_roce),
+            "sales_var":   _get(col_sales_var),
+            "profit_var":  _get(col_profit_var),
         })
+        if len(peer_list) >= 5:
+            break
 
     if peer_list:
-        result["peers"] = peer_list[:3]
+        result["peers"] = peer_list
+        logger.info("Peers fetched for %s: %d peers", ticker, len(peer_list))
 
 
-def _parse_mf_holdings(soup: BeautifulSoup, result: dict):
+def _fetch_yf_extras(ticker: str, result: dict) -> None:
     """
-    Attempt to parse mutual fund holdings from the Screener page.
-    This section may not be present in static HTML for all companies.
+    Fetch 52-week high/low, company description, sector, and industry from yfinance.
+    Falls back silently on any error.
     """
-    # Look for a section with "mutual fund" or "mf" in its heading or id
-    mf_section = (
-        soup.find(id=re.compile(r"mutual.fund", re.I))
-        or soup.find(lambda tag: tag.name in ("section", "div")
-                     and tag.get("id", "").lower() in ("mutual-funds", "mf-holdings"))
-    )
+    try:
+        import yfinance as yf
+        info = yf.Ticker(f"{ticker}.NS").info
+        result["week_52_high"] = info.get("fiftyTwoWeekHigh")
+        result["week_52_low"]  = info.get("fiftyTwoWeekLow")
+        desc = info.get("longBusinessSummary", "")
+        if desc:
+            result["company_description"] = desc
+        result["yf_sector"]   = info.get("sector", "")
+        result["yf_industry"] = info.get("industryDisp") or info.get("industry", "")
+    except Exception as exc:
+        logger.warning("yfinance extras failed for %s: %s", ticker, exc)
 
-    if not mf_section:
-        # Try finding by heading text
-        for heading in soup.find_all(["h2", "h3", "h4"]):
-            if "mutual fund" in heading.get_text(strip=True).lower():
-                mf_section = heading.find_parent(["section", "div"])
+
+def _fetch_tickertape_holdings(ticker: str, result: dict) -> None:
+    """
+    Fetch aggregate institutional ownership breakdown from Tickertape.
+    Uses Tickertape search to resolve the NSE ticker to a Tickertape `sid`,
+    then fetches the holdings breakdown.
+    Stores mf_breakdown dict: promoter, mutual_fund, insurance,
+    foreign_inst, retail, other_di (all as % floats).
+    """
+    try:
+        tt_headers = {"User-Agent": "Mozilla/5.0"}
+
+        # Step 1: resolve ticker → Tickertape sid
+        search = httpx.get(
+            f"https://api.tickertape.in/search?text={ticker}",
+            headers=tt_headers, timeout=8,
+        )
+        if search.status_code != 200:
+            return
+        sdata = search.json()
+        stocks = (sdata.get("data") or {}).get("stocks", [])
+        # Find the exact-match or first stock whose NSE ticker matches
+        sid = None
+        for s in stocks[:5]:
+            if s.get("ticker", "").upper() == ticker.upper() or s.get("match") == "EXACT":
+                sid = s.get("sid")
                 break
+        if not sid and stocks:
+            sid = stocks[0].get("sid")  # best guess
+        if not sid:
+            return
 
-    if not mf_section:
-        return
-
-    mf_list = []
-    for row in mf_section.select("tr")[:6]:
-        cells = row.select("td")
-        if len(cells) < 2:
-            continue
-        name  = cells[0].get_text(strip=True)
-        pct   = cells[-1].get_text(strip=True)
-        if name and pct and name.lower() != "name":
-            mf_list.append({"name": name, "holding_pct": pct})
-
-    if mf_list:
-        result["mf_holdings"] = mf_list[:5]
+        # Step 2: fetch holdings using sid
+        resp = httpx.get(
+            f"https://api.tickertape.in/stocks/holdings/{sid}",
+            headers=tt_headers, timeout=10,
+        )
+        if resp.status_code != 200:
+            return
+        data = resp.json()
+        if not data.get("success") or not data.get("data"):
+            return
+        latest = data["data"][-1]["data"]
+        result["mf_breakdown"] = {
+            "promoter":    round(latest.get("pmPctT",   0), 1),
+            "mutual_fund": round(latest.get("mfPctT",   0), 1),
+            "insurance":   round(latest.get("isPctT",   0), 1),
+            "foreign_inst":round(latest.get("fiPctT",   0), 1),
+            "retail":      round(latest.get("rhPctT",   0), 1),
+            "other_di":    round(latest.get("othDiPctT",0), 1),
+        }
+        logger.info("Tickertape holdings for %s (sid=%s): MF=%.1f%%", ticker, sid, result["mf_breakdown"]["mutual_fund"])
+    except Exception as exc:
+        logger.warning("Tickertape holdings failed for %s: %s", ticker, exc)
 
 
 def _parse_corporate_events(soup: BeautifulSoup, result: dict):
@@ -377,5 +452,11 @@ def _empty() -> dict:
         "week_hl":                  None,
         "peers":                    None,
         "mf_holdings":              None,
+        "mf_breakdown":             None,
+        "company_description":      None,
+        "week_52_high":             None,
+        "week_52_low":              None,
+        "yf_sector":                None,
+        "yf_industry":              None,
         "corporate_events":         None,
     }

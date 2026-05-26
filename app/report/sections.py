@@ -121,8 +121,12 @@ def key_metrics_strip(quote: dict, technicals: dict, fundamentals: dict) -> str:
 
 # ── Company characterization ──────────────────────────────────────────────────
 
-def company_characterization(ai_data: dict) -> str:
+def company_characterization(ai_data: dict, fundamentals: dict | None = None) -> str:
     char = ai_data.get("characterization", "")
+    # Supplement with yfinance long business summary if available and char is short
+    yf_desc = (fundamentals or {}).get("company_description", "")
+    if yf_desc and (not char or len(char) < 100):
+        char = yf_desc[:600]  # Use yfinance description as fallback
     if not char:
         return ""
     vnote = ai_data.get("verdict_note", "")
@@ -130,10 +134,19 @@ def company_characterization(ai_data: dict) -> str:
         f'<div style="font-size:11px;color:{GOLD};opacity:.8;margin-top:8px">{esc(vnote)}</div>'
         if vnote else ""
     )
+    sector = (fundamentals or {}).get("yf_sector", "")
+    industry = (fundamentals or {}).get("yf_industry", "")
+    sector_html = (
+        f'<div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:6px">'
+        f'Sector: {esc(sector)} &nbsp;•&nbsp; Industry: {esc(industry)}'
+        f'</div>'
+        if sector or industry else ""
+    )
     return (
         f'<div class="char-box">'
-        f'<div class="char-box-label">&#128202; About This Stock</div>'
+        f'<div class="char-box-label">&#128202; About This Company</div>'
         f'<div class="char-box-text">{esc(char)}</div>'
+        f'{sector_html}'
         f'{note_html}'
         f'</div>'
     )
@@ -926,21 +939,53 @@ def sector_comparison(f: dict) -> str:
             f'<span style="color:{val_c};font-weight:700">{sign}{delta:.1f}% — {val_label}</span>'
             f'</div>'
         )
-    rows = "".join(
-        f'<tr>'
-        f'<td><b>{esc(p.get("name","—"))}</b></td>'
-        f'<td>{esc(p.get("pe","—"))}</td>'
-        f'<td>{esc(p.get("roe","—"))}</td>'
-        f'<td>{esc(p.get("roce","—"))}</td>'
-        f'<td>{esc(p.get("rev_var","—"))}</td>'
-        f'</tr>'
-        for p in peers
-    )
-    return gauge + (
-        f'<table class="peers-table">'
-        f'<thead><tr><th>Company</th><th>P/E</th><th>ROE%</th><th>ROCE%</th><th>Rev Var%</th></tr></thead>'
-        f'<tbody>{rows}</tbody></table>'
-    )
+    # Support both old format (roe/rev_var) and new format (mcap/sales_var/profit_var)
+    has_new_fmt = any("sales_var" in p for p in peers)
+
+    if has_new_fmt:
+        rows = "".join(
+            f'<tr>'
+            f'<td><b>{esc(p.get("name","—"))}</b></td>'
+            f'<td>{esc(p.get("pe","—"))}</td>'
+            f'<td>{esc(p.get("mcap","—"))}</td>'
+            f'<td>{esc(p.get("roce","—"))}</td>'
+            f'<td style="color:{"#27ae60" if (p.get("profit_var","—") not in ("—","") and _safe_float(p.get("profit_var","")) and _safe_float(p.get("profit_var","")) > 0) else "#e74c3c"}">'
+            f'{esc(p.get("profit_var","—"))}%</td>'
+            f'<td style="color:{"#27ae60" if (p.get("sales_var","—") not in ("—","") and _safe_float(p.get("sales_var","")) and _safe_float(p.get("sales_var","")) > 0) else "#e74c3c"}">'
+            f'{esc(p.get("sales_var","—"))}%</td>'
+            f'</tr>'
+            for p in peers
+        )
+        tbl = (
+            f'<table class="peers-table">'
+            f'<thead><tr><th>Company</th><th>P/E</th><th>Mkt Cap (Cr)</th><th>ROCE%</th><th>Profit Var%</th><th>Sales Var%</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table>'
+        )
+    else:
+        rows = "".join(
+            f'<tr>'
+            f'<td><b>{esc(p.get("name","—"))}</b></td>'
+            f'<td>{esc(p.get("pe","—"))}</td>'
+            f'<td>{esc(p.get("roe","—"))}</td>'
+            f'<td>{esc(p.get("roce","—"))}</td>'
+            f'<td>{esc(p.get("rev_var","—"))}</td>'
+            f'</tr>'
+            for p in peers
+        )
+        tbl = (
+            f'<table class="peers-table">'
+            f'<thead><tr><th>Company</th><th>P/E</th><th>ROE%</th><th>ROCE%</th><th>Rev Var%</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table>'
+        )
+
+    return gauge + tbl
+
+
+def _safe_float(s: str) -> float | None:
+    try:
+        return float(str(s).replace(",", "").replace("%", "").strip())
+    except (ValueError, TypeError):
+        return None
 
 
 # ── Shareholding trend (deep) ─────────────────────────────────────────────────
@@ -988,17 +1033,62 @@ def shareholding_trend(f: dict) -> str:
 # ── Mutual fund exposure (deep) ───────────────────────────────────────────────
 
 def mf_exposure(f: dict) -> str:
-    mf = f.get("mf_holdings")
-    if not mf:
-        return no_data("Mutual fund holdings data not available from Screener.in.")
-    rows = "".join(
-        f'<tr><td>{esc(h.get("name","—"))}</td><td>{esc(h.get("holding_pct","—"))}</td></tr>'
-        for h in mf
-    )
-    return (
-        f'<table class="mf-table">'
-        f'<thead><tr><th>Mutual Fund</th><th>Holdings %</th></tr></thead>'
-        f'<tbody>{rows}</tbody></table>'
+    breakdown = f.get("mf_breakdown")
+
+    # If we have the institutional breakdown from Tickertape, show a rich breakdown
+    if breakdown:
+        mf_pct   = breakdown.get("mutual_fund", 0)
+        fi_pct   = breakdown.get("foreign_inst", 0)
+        ins_pct  = breakdown.get("insurance",   0)
+        ret_pct  = breakdown.get("retail",      0)
+        prm_pct  = breakdown.get("promoter",    0)
+        oth_pct  = breakdown.get("other_di",    0)
+
+        def _bar(label, pct, color):
+            bar_w = min(pct / 50 * 100, 100)  # scale: 50% = full bar
+            return (
+                f'<div class="fin-bar-row">'
+                f'<div class="fin-bar-header">'
+                f'<span class="fin-bar-name">{label}</span>'
+                f'<span class="fin-bar-val" style="color:{color}">{pct:.1f}%</span>'
+                f'</div>'
+                f'<div class="fin-bar-track">'
+                f'<div class="fin-bar-fill" style="width:{bar_w:.0f}%;background:{color}"></div>'
+                f'</div>'
+                f'</div>'
+            )
+
+        bars = (
+            _bar("Promoters", prm_pct, NAVY)
+            + _bar("Foreign Institutions (FII)", fi_pct, TEAL)
+            + _bar("Mutual Funds", mf_pct, GOLD)
+            + _bar("Insurance Companies", ins_pct, ORANGE)
+            + _bar("Retail Investors", ret_pct, GREEN)
+            + (_bar("Other Domestic Inst.", oth_pct, GREY) if oth_pct > 0.5 else "")
+        )
+
+        total_inst = fi_pct + mf_pct + ins_pct + oth_pct
+        interp = (
+            f"Mutual Funds hold <b>{mf_pct:.1f}%</b> of this company, "
+            f"making them a significant institutional participant. "
+            f"Total domestic institutional ownership (MF + Insurance + Other DI) is "
+            f"<b>{mf_pct + ins_pct + oth_pct:.1f}%</b>. "
+            f"FII (foreign institutions) hold <b>{fi_pct:.1f}%</b>. "
+            f"High institutional ownership generally implies better liquidity and research coverage, "
+            f"but also means institutional selling can move the price sharply."
+        )
+        return (
+            f'<div class="fin-bars-wrap">{bars}</div>'
+            f'<div class="interp-panel"><span class="interp-icon">🏛️</span><div class="interp-text">{interp}</div></div>'
+            f'<div style="font-size:10px;color:{GREY};font-style:italic;margin-top:4px">'
+            f'Source: Tickertape quarterly disclosure data. '
+            f'For individual MF scheme holdings, check Groww, Zerodha Kite, or Moneycontrol.</div>'
+        )
+
+    # Fallback: no data
+    return no_data(
+        "Institutional ownership data not available for this stock. "
+        "Check Groww, Zerodha, or Moneycontrol for mutual fund holdings."
     )
 
 

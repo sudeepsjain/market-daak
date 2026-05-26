@@ -7,18 +7,28 @@ from datetime import datetime
 
 from app.config import SUPPORTED_LANGUAGES, TIER_LABELS
 from app.report.charts import candlestick_chart_base64
-from app.report.helpers import GOLD, GREY, NAVY, ORANGE, TEAL, WHITE, esc, image_base64
+from app.report.helpers import (
+    GOLD, GREY, NAVY, ORANGE, TEAL, WHITE,
+    esc, image_base64, locked_section,
+)
 from app.report.sections import (
+    ai_summary_section,
+    candlestick_html,
+    company_characterization,
     corporate_events,
+    dcf_calculator,
     extended_technicals,
-    financial_health,
+    financials_section,
     fo_section_basic,
-    fundamentals_section,
+    hero_section,
+    key_metrics_strip,
     mf_exposure,
     news_section,
     options_heatmap,
-    price_snapshot,
+    pros_cons_section,
     risk_flags,
+    risk_meter_section,
+    scenario_section,
     sector_comparison,
     shareholding_trend,
     support_resistance,
@@ -32,118 +42,174 @@ logger = logging.getLogger(__name__)
 
 def generate_report_html(
     ticker: str,
+    company_name: str,
     quote: dict,
     technicals: dict,
     fundamentals: dict,
     news: dict,
-    ai_summary: str,
+    ai_data: dict,
     tier: str = "basic",
     fo: dict | None = None,
     ohlc: list[dict] | None = None,
     language: str = "english",
 ) -> bytes:
-    html = _build_html(ticker, quote, technicals, fundamentals, news, ai_summary, tier, fo, ohlc, language)
+    html = _build_html(
+        ticker, company_name, quote, technicals,
+        fundamentals, news, ai_data, tier, fo, ohlc, language,
+    )
     return html.encode("utf-8")
 
 
 def _build_html(
     ticker: str,
+    company_name: str,
     quote: dict,
     technicals: dict,
     fundamentals: dict,
     news: dict,
-    ai_summary: str,
+    ai_data: dict,
     tier: str,
     fo: dict | None,
     ohlc: list[dict] | None,
-    language: str = "english",
+    language: str,
 ) -> str:
     p = []
     p.append(_head(ticker, tier))
-    p.append('<body><div class="page">')
-    p.append(_header(ticker, quote, tier, language))
+    p.append("<body>")
+    p.append(_disclaimer_banner())
+    p.append(_sticky_nav(ticker, tier, language))
+    p.append('<div class="container">')
 
-    # ── BASIC sections (all tiers) ────────────────────────────────────────
-    p.append(_section_hdr("1", "PRICE SNAPSHOT", "CMP, change, 52W range, day range"))
-    p.append(price_snapshot(quote))
+    # ── Overview ──────────────────────────────────────────────────────────────
+    p.append('<section id="overview">')
+    p.append(hero_section(ticker, company_name, quote, technicals, fundamentals, ai_data, tier))
+    char_html = company_characterization(ai_data, fundamentals)
+    if char_html:
+        p.append(char_html)
+    p.append(key_metrics_strip(quote, technicals, fundamentals))
+    p.append("</section>")
 
-    p.append(_section_hdr("2", "VOLUME SIGNAL", "Today vs 10-day average volume"))
+    # ── Technicals ────────────────────────────────────────────────────────────
+    p.append('<section id="technicals">')
+    p.append(_section_heading("Price Action", "Volume, trend, moving averages & key levels"))
     p.append(volume_signal(quote, technicals))
-
-    p.append(_section_hdr("3", "TREND INDICATORS", "RSI(14), MA20, MA50 — price position"))
     p.append(trend_indicators(technicals))
-
-    p.append(_section_hdr("4", "SUPPORT &amp; RESISTANCE", "Nearest price floors and ceilings"))
     p.append(support_resistance(technicals))
 
-    # ── FULL sections ─────────────────────────────────────────────────────
-    if tier in ("full", "deep"):
-        p.append(_section_hdr("5", "FUNDAMENTALS", "P/E, Sector P/E, ROE, D/E, Market Cap"))
-        p.append(fundamentals_section(fundamentals))
-
-        p.append(_section_hdr("6", "FINANCIAL HEALTH", "Growth metrics &amp; promoter confidence"))
-        p.append(financial_health(fundamentals))
-
-        p.append(_section_hdr("7", "NEWS SENTIMENT", "Last 3 days — mood of the market"))
-        p.append(news_section(news))
-
-        if fo:
-            expiry = esc(str(fo.get("expiry", "—")))
-            p.append(_section_hdr("8", "F&amp;O SNAPSHOT", f"PCR, Max Pain, top OI strikes  |  Expiry: {expiry}"))
-            p.append(fo_section_basic(fo))
-
-    # ── DEEP sections ─────────────────────────────────────────────────────
     if tier == "deep":
+        p.append(_section_heading("Extended Technicals", "MACD, Bollinger Bands, ADX, Stochastic RSI"))
+        p.append(extended_technicals(technicals))
         if ohlc:
             chart_b64 = candlestick_chart_base64(ohlc, ticker)
             if chart_b64:
-                p.append(_section_hdr("9", "PRICE CHART", "3-month candlestick with MA20 &amp; MA50"))
-                p.append(
-                    f'<div style="margin:8px 0">'
-                    f'<img src="data:image/png;base64,{chart_b64}" '
-                    f'style="width:100%;border-radius:6px;display:block">'
-                    f'</div>'
-                )
+                p.append(_section_heading("Price Chart", "3-month candlestick with MA20 &amp; MA50"))
+                p.append(candlestick_html(chart_b64))
+    elif tier == "full":
+        p.append(locked_section(
+            _section_heading("Extended Technicals", "MACD, Bollinger Bands, ADX, Stochastic RSI")
+            + extended_technicals(technicals),
+            "Deep", "₹99",
+        ))
+    p.append("</section>")
 
-        p.append(_section_hdr("10", "EXTENDED TECHNICALS", "MACD, Bollinger Bands, ADX, Stochastic RSI"))
-        p.append(extended_technicals(technicals))
+    # ── Fundamentals ──────────────────────────────────────────────────────────
+    p.append('<section id="fundamentals">')
+    p.append(_section_heading("Fundamentals", "Financials, valuations, growth &amp; ownership"))
 
-        p.append(_section_hdr("11", "SECTOR COMPARISON", "Stock vs top peers on key ratios"))
+    fund_html  = financials_section(fundamentals)
+    pc_html    = pros_cons_section(ai_data)
+
+    if tier in ("full", "deep"):
+        p.append(fund_html)
+        if pc_html:
+            p.append(pc_html)
+    else:
+        p.append(locked_section(fund_html + pc_html, "Full", "₹49"))
+
+    if tier == "deep":
+        p.append(_section_heading("Sector Comparison", "How this stock ranks vs peers"))
         p.append(sector_comparison(fundamentals))
-
-        p.append(_section_hdr("12", "SHAREHOLDING TREND", "Promoter / FII / DII — current &amp; last quarter change"))
+        p.append(_section_heading("Shareholding Trend", "Promoter / FII / DII — quarterly changes"))
         p.append(shareholding_trend(fundamentals))
-
-        p.append(_section_hdr("13", "MUTUAL FUND EXPOSURE", "Top MFs holding this stock"))
+        p.append(_section_heading("Mutual Fund Exposure", "Top MFs holding this stock"))
         p.append(mf_exposure(fundamentals))
+    elif tier == "full":
+        p.append(locked_section(
+            _section_heading("Sector Comparison", "How this stock ranks vs peers")
+            + sector_comparison(fundamentals)
+            + _section_heading("Shareholding Trend", "Promoter / FII / DII — quarterly changes")
+            + shareholding_trend(fundamentals)
+            + _section_heading("Mutual Fund Exposure", "Top MFs holding this stock")
+            + mf_exposure(fundamentals),
+            "Deep", "₹99",
+        ))
 
-        p.append(_section_hdr("14", "CORPORATE EVENTS", "Upcoming results, dividends, splits"))
-        p.append(corporate_events(fundamentals))
+    p.append("</section>")
 
-        if fo:
-            p.append(_section_hdr("15", "OPTIONS HEATMAP", "OI by strike — where money is positioned"))
+    # ── News & F&O ────────────────────────────────────────────────────────────
+    p.append('<section id="news">')
+    p.append(_section_heading("News &amp; Market Sentiment", "Headlines &amp; options positioning"))
+
+    news_fo_html = news_section(news)
+    if fo:
+        news_fo_html += fo_section_basic(fo)
+
+    if tier in ("full", "deep"):
+        p.append(news_fo_html)
+        if tier == "deep" and fo:
+            p.append(_section_heading("Options Heatmap", "OI by strike — where money is positioned"))
             p.append(options_heatmap(fo, quote))
+    else:
+        p.append(locked_section(news_fo_html, "Full", "₹49"))
 
-        p.append(_section_hdr("16", "RISK FLAGS", "Auto-detected signals that need attention"))
-        p.append(risk_flags(quote, technicals, fundamentals))
+    p.append("</section>")
 
-    # ── AI summary (all tiers, different depth) ────────────────────────────
-    base_label = {
-        "basic": "🤖  AI SNAPSHOT",
-        "full":  "🤖  AI MARKET SUMMARY",
-        "deep":  "🤖  AI DEEP NARRATIVE",
-    }.get(tier, "🤖  AI SUMMARY")
-    lang_display = SUPPORTED_LANGUAGES.get(language, "").upper()
-    ai_label = f"{base_label}  •  {lang_display}" if lang_display else base_label
-    p.append(
-        f'<div class="ai-box">'
-        f'<div class="ai-label">{ai_label}</div>'
-        f'<div class="ai-body">{esc(ai_summary)}</div>'
-        f'</div>'
-    )
+    # ── Outlook / Scenarios ───────────────────────────────────────────────────
+    p.append('<section id="outlook">')
+    if tier == "deep":
+        p.append(_section_heading("Scenario Analysis", "Bear / Base / Bull outlook"))
+        p.append(scenario_section(technicals, fundamentals))
+    elif tier == "full":
+        p.append(locked_section(
+            _section_heading("Scenario Analysis", "Bear / Base / Bull outlook")
+            + scenario_section(technicals, fundamentals),
+            "Deep", "₹99",
+        ))
+    p.append("</section>")
+
+    # ── AI Summary ────────────────────────────────────────────────────────────
+    p.append('<section id="ai-analysis">')
+    p.append(ai_summary_section(ai_data, tier, language))
+    p.append("</section>")
+
+    # ── Risk ──────────────────────────────────────────────────────────────────
+    p.append('<section id="risks">')
+    risk_html = risk_meter_section(quote, technicals, fundamentals)
+
+    if tier == "deep":
+        p.append(_section_heading("Risk Assessment", "Auto-detected signals &amp; risk score"))
+        p.append(risk_html)
+        if fundamentals:
+            p.append(_section_heading("Corporate Events", "Upcoming results, dividends, splits"))
+            p.append(corporate_events(fundamentals))
+    elif tier == "full":
+        p.append(locked_section(
+            _section_heading("Risk Assessment", "Auto-detected signals &amp; risk score")
+            + risk_html,
+            "Deep", "₹99",
+        ))
+
+    p.append("</section>")
+
+    # ── DCF Calculator (Deep only) ────────────────────────────────────────────
+    if tier == "deep":
+        p.append('<section id="dcf">')
+        p.append(_section_heading("DCF Calculator", "Interactive scenario-based target price estimator"))
+        p.append(dcf_calculator(quote, fundamentals))
+        p.append("</section>")
 
     p.append(_footer())
-    p.append('</div></body></html>')
+    p.append("</div></body></html>")
     return "".join(p)
 
 
@@ -161,64 +227,78 @@ def _head(ticker: str, tier: str) -> str:
     )
 
 
-# ── Branded header ────────────────────────────────────────────────────────────
+# ── Disclaimer banner ─────────────────────────────────────────────────────────
 
-def _header(ticker: str, quote: dict, tier: str, language: str = "english") -> str:
+def _disclaimer_banner() -> str:
+    return (
+        '<div class="disclaimer-banner">'
+        '<strong>&#9888; Educational Use Only:</strong> Market Daak is NOT a SEBI-registered '
+        'Investment Adviser or Research Analyst. This report does not constitute investment advice. '
+        'Please consult a SEBI-registered professional before making investment decisions.'
+        '</div>'
+    )
+
+
+# ── Sticky nav ────────────────────────────────────────────────────────────────
+
+def _sticky_nav(ticker: str, tier: str, language: str) -> str:
     tier_colors = {"basic": TEAL, "full": ORANGE, "deep": GOLD}
-    tier_labels = {"basic": "BASIC ₹29", "full": "FULL ₹49", "deep": "DEEP ₹99"}
+    tier_labels = {"basic": "BASIC", "full": "FULL", "deep": "DEEP"}
     badge_color = tier_colors.get(tier, TEAL)
     badge_label = tier_labels.get(tier, tier.upper())
 
-    icon_b64  = image_base64("Logo.png")
-    tlogo_b64 = image_base64("text-logo.png")
-
-    logo_html = (
-        f'<div class="brand-logo" style="background:none;padding:0">'
-        f'<img src="data:image/png;base64,{icon_b64}" style="height:38px;width:auto"></div>'
+    icon_b64 = image_base64("Logo.png")
+    logo_inner = (
+        f'<img src="data:image/png;base64,{icon_b64}" style="height:26px;width:auto">'
         if icon_b64
-        else '<div class="brand-logo">MD</div>'
-    )
-    wordmark_html = (
-        f'<div><img src="data:image/png;base64,{tlogo_b64}" style="height:28px;width:auto"></div>'
-        if tlogo_b64
-        else (
-            f'<div><div class="brand-name">Market Daak</div>'
-            f'<div class="brand-tag">Your instant NSE stock intelligence</div></div>'
-        )
+        else '<div class="nav-logo-icon">MD</div>'
     )
 
-    lang_name    = SUPPORTED_LANGUAGES.get(language, "")
-    lang_badge   = (
-        f'&nbsp;<span class="tier-badge" style="background:#475569;font-size:9px">'
-        f'{lang_name.upper()}</span>'
+    # Nav links — always rendered (locked sections still have anchors)
+    links = [
+        ("#overview",    "Overview"),
+        ("#technicals",  "Technicals"),
+        ("#fundamentals","Fundamentals"),
+        ("#news",        "News & F&O"),
+        ("#outlook",     "Scenarios"),
+        ("#ai-analysis", "AI Analysis"),
+        ("#risks",       "Risk"),
+    ]
+    if tier == "deep":
+        links.append(("#dcf", "DCF"))
+
+    links_html = "".join(
+        f'<a href="{href}">{label}</a>' for href, label in links
+    )
+
+    lang_name = SUPPORTED_LANGUAGES.get(language, "")
+    lang_badge = (
+        f'<span class="nav-badge" style="background:#475569">{lang_name.upper()}</span>'
         if lang_name else ""
     )
-    generated = datetime.now().strftime("%d %b %Y, %I:%M %p")
+
     return f"""
-<div class="header">
-  <div class="brand">
-    {logo_html}
-    {wordmark_html}
-  </div>
-  <div class="ticker-area">
-    <div class="ticker-name">{esc(ticker)}</div>
-    <div>
-      <span class="tier-badge" style="background:{badge_color}">{badge_label}</span>
+<nav class="sticky-nav">
+  <div class="nav-inner">
+    <a class="nav-logo" href="#overview">{logo_inner}&nbsp;Market Daak</a>
+    <div class="nav-links">{links_html}</div>
+    <div class="nav-badges">
+      <span class="nav-badge" style="background:{badge_color}">{badge_label}</span>
       {lang_badge}
     </div>
-    <div style="font-size:10px;color:{GREY};margin-top:3px">{generated}</div>
   </div>
-</div>"""
+</nav>"""
 
 
-# ── Section header ────────────────────────────────────────────────────────────
+# ── Section heading ───────────────────────────────────────────────────────────
 
-def _section_hdr(num: str, title: str, subtitle: str) -> str:
+def _section_heading(title: str, subtitle: str = "") -> str:
+    sub_html = f'<div class="section-sub">{subtitle}</div>' if subtitle else ""
     return (
-        f'<div class="sec-hdr">'
-        f'<span class="sec-num">{num}</span>'
-        f'<span class="sec-title">{title}</span>'
-        f'<span class="sec-sub">{subtitle}</span>'
+        f'<div class="section-block">'
+        f'<div class="section-label">Market Daak</div>'
+        f'<div class="section-title">{title}</div>'
+        f'{sub_html}'
         f'</div>'
     )
 
@@ -237,6 +317,6 @@ def _footer() -> str:
     This report is generated using publicly available market data and AI summarisation.
     It does not constitute investment advice. Market Daak is not a SEBI-registered Investment Adviser
     or Research Analyst. Past performance is not indicative of future results.
-    Please consult a SEBI-registered professional before making investment decisions.
+    Please consult a SEBI-registered professional before making any investment decisions.
   </div>
 </div>"""

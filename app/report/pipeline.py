@@ -77,23 +77,31 @@ async def generate_report(
     quote["today_volume"] = technicals.get("today_volume", quote.get("volume", 0))
     quote["avg_volume_10"] = technicals.get("avg_volume_10", 0)
 
-    # ── AI summary (English) ──────────────────────────────────────────────
-    ai_summary = await asyncio.to_thread(
+    # 52W high/low: Kite quote API doesn't return these — use yfinance values
+    if not quote.get("week_high_52") and fundamentals:
+        quote["week_high_52"] = fundamentals.get("week_52_high")
+        quote["week_low_52"]  = fundamentals.get("week_52_low")
+
+    # ── AI analysis (English) ─────────────────────────────────────────────
+    ai_data = await asyncio.to_thread(
         generate_summary, ticker, quote, technicals, news, fo, fundamentals, tier
     )
 
-    # ── Translate if requested ────────────────────────────────────────────
+    # ── Translate summary if requested ────────────────────────────────────
     if language != "english" and language in SUPPORTED_LANGUAGES:
-        ai_summary = await asyncio.to_thread(translate_summary, ai_summary, language)
+        ai_data["summary"] = await asyncio.to_thread(
+            translate_summary, ai_data["summary"], language
+        )
 
     # ── Build HTML ────────────────────────────────────────────────────────
     html_bytes = generate_report_html(
         ticker=ticker,
+        company_name=company_name,
         quote=quote,
         technicals=technicals,
         fundamentals=fundamentals,
         news=news,
-        ai_summary=ai_summary,
+        ai_data=ai_data,
         tier=tier,
         fo=fo,
         ohlc=ohlc if tier == "deep" else None,
