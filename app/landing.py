@@ -144,6 +144,24 @@ _HTML = """<!DOCTYPE html>
   .footer a{color:rgba(255,255,255,.7)}
   .footer-top{margin-bottom:8px;font-size:14px;font-weight:600;color:rgba(255,255,255,.8)}
 
+  /* ── Sticky nav ── */
+  .topnav{
+    position:sticky;top:0;z-index:100;
+    background:var(--navy);border-bottom:1px solid rgba(255,255,255,.08);
+    padding:0 24px;height:56px;display:flex;align-items:center;justify-content:space-between
+  }
+  .topnav-logo{display:flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:16px;letter-spacing:-.3px}
+  .topnav-logo img{height:32px;width:auto;display:block}
+  .topnav-cta{
+    padding:8px 20px;border-radius:30px;background:var(--gold);
+    color:var(--navy);font-size:13px;font-weight:700;white-space:nowrap
+  }
+  .topnav-cta:hover{opacity:.88}
+
+  /* ── Hero logo ── */
+  .hero-logo{margin-bottom:22px}
+  .hero-logo img{height:60px;width:auto;display:block;margin:0 auto}
+
   /* ── Disclaimer banner ── */
   .disclaimer-bar{
     background:#7c3aed;color:#fff;text-align:center;font-size:12px;padding:8px 16px;font-weight:500
@@ -164,9 +182,19 @@ _HTML = """<!DOCTYPE html>
   ⚠️ Market Daak is NOT a SEBI-registered Investment Adviser. Reports are for educational purposes only — not investment advice.
 </div>
 
+<!-- ── Sticky nav ── -->
+<nav class="topnav">
+  <a class="topnav-logo" href="#">
+    __LOGO_ICON__
+    <span>Market Daak</span>
+  </a>
+  <a class="topnav-cta" href="https://t.me/MarketDaakBot" target="_blank">Open Bot &#8599;</a>
+</nav>
+
 <!-- ── Hero ── -->
 <section class="hero">
   <div class="hero-inner">
+    __TEXT_LOGO__
     <div class="hero-badge">Powered by AI &nbsp;•&nbsp; NSE Listed Stocks</div>
     <h1>NSE Stock Reports.<br><span>In Your Telegram. Instantly.</span></h1>
     <p class="hero-sub">
@@ -380,6 +408,7 @@ _HTML = """<!DOCTYPE html>
 
 <!-- ── Footer ── -->
 <footer class="footer">
+  __FOOTER_LOGO__
   <div class="footer-top">Market Daak &nbsp;•&nbsp; marketdaak.in</div>
   <div>NSE stock reports via Telegram &nbsp;•&nbsp; Data powered by Zerodha Kite, Screener.in, yfinance</div>
   <div style="margin-top:8px">
@@ -393,4 +422,26 @@ _HTML = """<!DOCTYPE html>
 
 
 def landing_page_html() -> str:
-    return _HTML
+    from app.report.helpers import image_base64
+    icon_b64 = image_base64("Logo.png")
+    text_b64 = image_base64("text-logo.png")
+
+    logo_icon = (
+        f'<img src="data:image/png;base64,{icon_b64}" alt="MD" style="height:32px;width:auto">'
+        if icon_b64 else '<strong style="color:var(--gold)">MD</strong>'
+    )
+    text_logo = (
+        f'<div class="hero-logo"><img src="data:image/png;base64,{text_b64}" alt="Market Daak" style="height:60px;width:auto;display:block;margin:0 auto"></div>'
+        if text_b64 else ""
+    )
+    footer_logo = (
+        f'<div style="margin-bottom:12px"><img src="data:image/png;base64,{icon_b64}" alt="MD" style="height:36px;width:auto;opacity:.7"></div>'
+        if icon_b64 else ""
+    )
+
+    return (
+        _HTML
+        .replace("__LOGO_ICON__", logo_icon)
+        .replace("__TEXT_LOGO__", text_logo)
+        .replace("__FOOTER_LOGO__", footer_logo)
+    )
