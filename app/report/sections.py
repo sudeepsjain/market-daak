@@ -239,7 +239,7 @@ def trend_indicators(t: dict) -> str:
          "Institutional benchmark — long-term trend filter"),
     ]
     rows_html = "".join(
-        f'<tr><td class="lbl">{lbl}</td><td class="val"><b>{val}</b></td><td>{tip}</td></tr>'
+        f'<tr><td class="lbl">{lbl}</td><td class="val"><b>{val}</b></td><td class="ma-tip">{tip}</td></tr>'
         for lbl, val, tip in ma_rows
     )
     if rsi:
@@ -736,7 +736,7 @@ def scenario_section(technicals: dict, fundamentals: dict) -> str:
         + card("base", "Base Case", "●", base_target, base_note, "3–6 months")
         + card("bull", "Bull Case", "▲", bull_target, "Resistance breakout + momentum", "3–6 months")
         + f'</div>'
-        + f'<div style="font-size:10px;color:{GREY};font-style:italic;margin-bottom:8px">'
+        + f'<div class="section-note" style="font-size:10px;color:{GREY};font-style:italic;margin-bottom:8px">'
         + f'Scenario targets are technical projections based on support/resistance levels. '
         + f'Not financial advice. Actual outcomes may vary significantly.</div>'
     )
@@ -1025,7 +1025,7 @@ def shareholding_trend(f: dict) -> str:
         )
 
     note = (
-        f'<div style="font-size:11px;color:{GREY};font-style:italic;margin-bottom:10px">'
+        f'<div class="section-note" style="font-size:11px;color:{GREY};font-style:italic;margin-bottom:10px">'
         f'Shareholding as of latest available quarter. Change shown vs previous quarter.</div>'
     )
     cards = (
@@ -1086,7 +1086,7 @@ def mf_exposure(f: dict) -> str:
         return (
             f'<div class="fin-bars-wrap">{bars}</div>'
             f'<div class="interp-panel"><span class="interp-icon">🏛️</span><div class="interp-text">{interp}</div></div>'
-            f'<div style="font-size:10px;color:{GREY};font-style:italic;margin-top:4px">'
+            f'<div class="section-note" style="font-size:10px;color:{GREY};font-style:italic;margin-top:4px">'
             f'Source: Tickertape quarterly disclosure data. '
             f'For individual MF scheme holdings, check Groww, Zerodha Kite, or Moneycontrol.</div>'
         )

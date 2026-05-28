@@ -218,14 +218,25 @@ def _build_html(
 
 def _translate_interp_panels(html: str, language: str) -> str:
     """
-    Find every interp-text and fo-note div in the assembled HTML and
-    batch-translate their contents in one API call.
+    Batch-translate all user-readable English text blocks in one API call.
+    Targets: interpretation panels, F&O note, section subtitles, stat tips,
+    risk flag labels, MA table tips, and DCF explanatory text.
     """
-    interp_pat = re.compile(r'<div class="interp-text">(.*?)</div>', re.DOTALL)
-    fo_pat     = re.compile(r'<div class="fo-note">(.*?)</div>',     re.DOTALL)
+    patterns = [
+        re.compile(r'<div class="interp-text">(.*?)</div>',    re.DOTALL),
+        re.compile(r'<div class="fo-note">(.*?)</div>',        re.DOTALL),
+        re.compile(r'<div class="section-sub">(.*?)</div>',    re.DOTALL),
+        re.compile(r'<div class=stat-tip>(.*?)</div>',         re.DOTALL),
+        re.compile(r'<div class="risk-text">(.*?)</div>',      re.DOTALL),
+        re.compile(r'<td class="ma-tip">(.*?)</td>',           re.DOTALL),
+        re.compile(r'<div class="dcf-intro">(.*?)</div>',      re.DOTALL),
+        re.compile(r'<div class="dcf-note">(.*?)</div>',       re.DOTALL),
+        re.compile(r'<div class="dcf-assumptions">(.*?)</div>', re.DOTALL),
+        re.compile(r'<div class="section-note"[^>]*>(.*?)</div>', re.DOTALL),
+    ]
 
     all_matches = sorted(
-        list(interp_pat.finditer(html)) + list(fo_pat.finditer(html)),
+        [m for pat in patterns for m in pat.finditer(html)],
         key=lambda m: m.start(),
     )
     if not all_matches:

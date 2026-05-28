@@ -184,15 +184,35 @@ def batch_translate_texts(texts: list[str], language: str) -> list[str]:
         input_json=json.dumps(texts, ensure_ascii=False, indent=2),
     )
 
-    try:
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-        message = client.messages.create(
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+    def _call(messages: list) -> str:
+        return client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=8000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = message.content[0].text.strip()
-        translated = _extract_json_list(raw)
+            messages=messages,
+        ).content[0].text.strip()
+
+    try:
+        first_msgs = [{"role": "user", "content": prompt}]
+        raw = _call(first_msgs)
+        try:
+            translated = _extract_json_list(raw)
+        except json.JSONDecodeError:
+            logger.warning(
+                "batch_translate_texts to %s failed on first attempt — retrying", language_name
+            )
+            retry_msgs = first_msgs + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": (
+                    "Your response was not a valid JSON array. "
+                    "Return ONLY the JSON array — no markdown, no code fences, no explanation. "
+                    "Start your response with [ and end with ]."
+                )},
+            ]
+            raw2 = _call(retry_msgs)
+            translated = _extract_json_list(raw2)
+
         if len(translated) != len(texts):
             logger.warning(
                 "batch_translate_texts: count mismatch (%d vs %d) for %s — using originals",
@@ -201,7 +221,7 @@ def batch_translate_texts(texts: list[str], language: str) -> list[str]:
             return texts
         return [str(t) for t in translated]
     except Exception as exc:
-        logger.warning("batch_translate_texts to %s failed: %s", language_name, exc)
+        logger.warning("batch_translate_texts to %s failed after retry: %s", language_name, exc)
         return texts
 
 
@@ -231,15 +251,36 @@ def translate_ai_data(ai_data: dict, language: str) -> dict:
         input_json=json.dumps(to_translate, ensure_ascii=False, indent=2),
     )
 
-    try:
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-        message = client.messages.create(
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+    def _call(messages: list) -> str:
+        return client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=4000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = message.content[0].text.strip()
-        translated = _extract_json(raw)
+            messages=messages,
+        ).content[0].text.strip()
+
+    try:
+        first_msgs = [{"role": "user", "content": prompt}]
+        raw = _call(first_msgs)
+        try:
+            translated = _extract_json(raw)
+        except json.JSONDecodeError:
+            logger.warning(
+                "JSON translation to %s failed on first attempt — retrying with correction prompt",
+                language_name,
+            )
+            retry_msgs = first_msgs + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": (
+                    "Your response was not valid JSON. "
+                    "Return ONLY the JSON object — no markdown, no code fences, no explanation. "
+                    "Start your response with { and end with }."
+                )},
+            ]
+            raw2 = _call(retry_msgs)
+            translated = _extract_json(raw2)
+
         result = dict(ai_data)
         result["summary"]          = translated.get("summary",          ai_data.get("summary", ""))
         result["characterization"] = translated.get("characterization", ai_data.get("characterization", ""))
@@ -248,9 +289,9 @@ def translate_ai_data(ai_data: dict, language: str) -> dict:
         result["cons"]             = translated.get("cons",             ai_data.get("cons", []))
         logger.info("Translated ai_data to %s", language_name)
         return result
-    except (json.JSONDecodeError, Exception) as exc:
+    except Exception as exc:
         logger.warning(
-            "JSON translation to %s failed (%s) — translating fields individually",
+            "JSON translation to %s failed after retry (%s) — translating fields individually",
             language_name, str(exc)[:80],
         )
         return _translate_fields_individually(ai_data, language, language_name)
