@@ -221,7 +221,10 @@ def batch_translate_texts(texts: list[str], language: str) -> list[str]:
             return texts
         return [str(t) for t in translated]
     except Exception as exc:
-        logger.warning("batch_translate_texts to %s failed after retry: %s", language_name, exc)
+        if "credit balance" in str(exc).lower() or "402" in str(exc):
+            logger.warning("batch_translate_texts to %s skipped — insufficient API credits", language_name)
+        else:
+            logger.warning("batch_translate_texts to %s failed after retry: %s", language_name, exc)
         return texts
 
 
@@ -260,6 +263,9 @@ def translate_ai_data(ai_data: dict, language: str) -> dict:
             messages=messages,
         ).content[0].text.strip()
 
+    def _is_billing_error(exc: Exception) -> bool:
+        return "credit balance" in str(exc).lower() or "402" in str(exc)
+
     try:
         first_msgs = [{"role": "user", "content": prompt}]
         raw = _call(first_msgs)
@@ -290,6 +296,9 @@ def translate_ai_data(ai_data: dict, language: str) -> dict:
         logger.info("Translated ai_data to %s", language_name)
         return result
     except Exception as exc:
+        if _is_billing_error(exc):
+            logger.warning("Translation to %s skipped — insufficient API credits", language_name)
+            return ai_data
         logger.warning(
             "JSON translation to %s failed after retry (%s) — translating fields individually",
             language_name, str(exc)[:80],
