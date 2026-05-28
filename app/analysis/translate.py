@@ -177,6 +177,9 @@ def batch_translate_texts(texts: list[str], language: str) -> list[str]:
     if not language_name:
         return texts
 
+    if language.lower() in _NON_JSON_LANGUAGES:
+        return _batch_translate_sep(texts, language, language_name)
+
     prompt = _BATCH_PROMPT.format(
         language=language_name,
         count=len(texts),
@@ -228,6 +231,75 @@ def batch_translate_texts(texts: list[str], language: str) -> list[str]:
         return texts
 
 
+_SEP = "<<<>>>"
+
+_BATCH_SEP_PROMPT = """\
+Translate the following Indian stock market analysis texts to {language}.
+
+Items are separated by "{sep}". Return the same number of translations, also separated by "{sep}".
+
+Strict rules — follow exactly:
+1. Keep ALL numbers as-is (e.g., 58, ₹2,450, 15.3%, +2.1)
+2. Keep ALL ticker symbols in English (e.g., HAL, RELIANCE, INFY)
+3. Keep these technical/financial terms in English:
+   {preserve}
+4. Keep the ₹ currency symbol
+5. Preserve ALL HTML tags exactly as-is (<b>, </b>, <span style="...">, etc.)
+6. Write naturally in {language} — not word-for-word robotic translation
+7. Return ONLY the translated items separated by "{sep}" — no preamble, no explanation
+
+Texts to translate:
+{items}
+
+Translated texts ({language} script):"""
+
+
+def _batch_translate_sep(texts: list[str], language: str, language_name: str) -> list[str]:
+    """
+    Translate a list of strings using a separator format instead of JSON.
+    Used for scripts (Kannada, Punjabi, Odia) that don't reliably produce JSON.
+    Splits into chunks of 15 to keep each call manageable.
+    """
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    results = []
+    chunk_size = 15
+
+    for i in range(0, len(texts), chunk_size):
+        chunk = texts[i:i + chunk_size]
+        combined = f"\n{_SEP}\n".join(chunk)
+        prompt = _BATCH_SEP_PROMPT.format(
+            language=language_name,
+            sep=_SEP,
+            preserve=_PRESERVE_TERMS,
+            items=combined,
+        )
+        try:
+            msg = client.messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=4000,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            raw = msg.content[0].text.strip()
+            parts = [p.strip() for p in raw.split(_SEP)]
+            if len(parts) == len(chunk):
+                results.extend(parts)
+            else:
+                logger.warning(
+                    "_batch_translate_sep: chunk size mismatch (%d vs %d) for %s",
+                    len(parts), len(chunk), language_name,
+                )
+                results.extend(chunk)  # keep originals for this chunk
+        except Exception as exc:
+            logger.warning("_batch_translate_sep chunk failed for %s: %s", language_name, exc)
+            results.extend(chunk)
+
+    return results
+
+
+# Languages where Haiku reliably refuses to output JSON — skip batch attempt entirely
+_NON_JSON_LANGUAGES = {"kannada", "punjabi", "odia", "malayalam"}
+
+
 def translate_ai_data(ai_data: dict, language: str) -> dict:
     """
     Translate all AI-generated text fields to the target language in a single API call.
@@ -239,6 +311,10 @@ def translate_ai_data(ai_data: dict, language: str) -> dict:
     if not language_name:
         logger.warning("Unsupported language '%s' — returning English", language)
         return ai_data
+
+    if language.lower() in _NON_JSON_LANGUAGES:
+        logger.info("%s: skipping JSON batch — going direct to individual field translation", language_name)
+        return _translate_fields_individually(ai_data, language, language_name)
 
     to_translate = {
         "summary":         ai_data.get("summary", ""),
