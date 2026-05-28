@@ -3,8 +3,10 @@ HTML report orchestrator — assembles all sections into a single self-contained
 """
 
 import logging
+import re
 from datetime import datetime
 
+from app.analysis.translate import batch_translate_texts
 from app.config import SUPPORTED_LANGUAGES, TIER_LABELS
 from app.report.charts import candlestick_chart_base64
 from app.report.helpers import (
@@ -206,7 +208,41 @@ def _build_html(
 
     p.append(_footer())
     p.append("</div></body></html>")
-    return "".join(p)
+    html = "".join(p)
+    if language != "english":
+        html = _translate_interp_panels(html, language)
+    return html
+
+
+# ── Interpretation panel translation ─────────────────────────────────────────
+
+def _translate_interp_panels(html: str, language: str) -> str:
+    """
+    Find every interp-text and fo-note div in the assembled HTML and
+    batch-translate their contents in one API call.
+    """
+    interp_pat = re.compile(r'<div class="interp-text">(.*?)</div>', re.DOTALL)
+    fo_pat     = re.compile(r'<div class="fo-note">(.*?)</div>',     re.DOTALL)
+
+    all_matches = sorted(
+        list(interp_pat.finditer(html)) + list(fo_pat.finditer(html)),
+        key=lambda m: m.start(),
+    )
+    if not all_matches:
+        return html
+
+    texts = [m.group(1) for m in all_matches]
+    translated = batch_translate_texts(texts, language)
+
+    # Rebuild HTML, substituting translated content
+    parts = []
+    prev = 0
+    for m, trans in zip(all_matches, translated):
+        parts.append(html[prev:m.start(1)])
+        parts.append(trans)
+        prev = m.end(1)
+    parts.append(html[prev:])
+    return "".join(parts)
 
 
 # ── HTML head ─────────────────────────────────────────────────────────────────

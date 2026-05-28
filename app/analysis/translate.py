@@ -78,6 +78,27 @@ Input JSON:
 Output (valid JSON only):"""
 
 
+_BATCH_PROMPT = """\
+Translate the following Indian stock market analysis texts to {language}.
+
+Return a JSON array of exactly {count} strings — one translation per item, same order.
+
+Strict rules — follow exactly:
+1. Keep ALL numbers as-is (e.g., 58, ₹2,450, 15.3%, +2.1)
+2. Keep ALL ticker symbols in English (e.g., HAL, RELIANCE, INFY)
+3. Keep these technical/financial terms in English:
+   {preserve}
+4. Keep the ₹ currency symbol
+5. Preserve ALL HTML tags exactly as-is (<b>, </b>, <span style="...">, etc.)
+6. Write naturally in {language} — not word-for-word robotic translation
+7. Return ONLY valid JSON — a single array, no markdown, no code fences, no explanation
+
+Input JSON array ({count} items):
+{input_json}
+
+Output (valid JSON array only):"""
+
+
 def _extract_json(text: str) -> dict:
     """Extract JSON object from model output, handling code fences and extra text."""
     text = text.strip()
@@ -108,6 +129,80 @@ def _extract_json(text: str) -> dict:
             except json.JSONDecodeError:
                 pass
     raise json.JSONDecodeError("No valid JSON found", text, 0)
+
+
+def _extract_json_list(text: str) -> list:
+    """Extract JSON array from model output, handling code fences and extra text."""
+    text = text.strip()
+    try:
+        result = json.loads(text)
+        if isinstance(result, list):
+            return result
+    except json.JSONDecodeError:
+        pass
+    if "```" in text:
+        parts = text.split("```")
+        for part in parts:
+            candidate = part.strip()
+            if candidate.startswith("json"):
+                candidate = candidate[4:].strip()
+            if candidate.startswith("["):
+                try:
+                    result = json.loads(candidate)
+                    if isinstance(result, list):
+                        return result
+                except json.JSONDecodeError:
+                    pass
+    start = text.find("[")
+    if start != -1:
+        end = text.rfind("]")
+        if end > start:
+            try:
+                result = json.loads(text[start:end + 1])
+                if isinstance(result, list):
+                    return result
+            except json.JSONDecodeError:
+                pass
+    raise json.JSONDecodeError("No valid JSON array found", text, 0)
+
+
+def batch_translate_texts(texts: list[str], language: str) -> list[str]:
+    """
+    Translate a list of HTML strings (may contain <b> tags) to the target language
+    in a single API call. Falls back to original texts on any error.
+    """
+    if not texts:
+        return texts
+    language_name = SUPPORTED_LANGUAGES.get(language.lower())
+    if not language_name:
+        return texts
+
+    prompt = _BATCH_PROMPT.format(
+        language=language_name,
+        count=len(texts),
+        preserve=_PRESERVE_TERMS,
+        input_json=json.dumps(texts, ensure_ascii=False, indent=2),
+    )
+
+    try:
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        message = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=8000,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = message.content[0].text.strip()
+        translated = _extract_json_list(raw)
+        if len(translated) != len(texts):
+            logger.warning(
+                "batch_translate_texts: count mismatch (%d vs %d) for %s — using originals",
+                len(translated), len(texts), language_name,
+            )
+            return texts
+        return [str(t) for t in translated]
+    except Exception as exc:
+        logger.warning("batch_translate_texts to %s failed: %s", language_name, exc)
+        return texts
 
 
 def translate_ai_data(ai_data: dict, language: str) -> dict:
