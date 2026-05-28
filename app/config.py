@@ -24,13 +24,11 @@ settings = Settings()
 # ── Tier definitions ──────────────────────────────────────────────────────────
 
 TIER_PRICES: dict[str, int] = {
-    "basic": 2900,   # ₹29 in paise
     "full":  4900,   # ₹49
     "deep":  9900,   # ₹99
 }
 
 TIER_LABELS: dict[str, str] = {
-    "basic": "₹29",
     "full":  "₹49",
     "deep":  "₹99",
 }

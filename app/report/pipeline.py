@@ -16,7 +16,7 @@ from app.data.kite import get_kite, get_ohlc_history, get_quote
 from app.data.news import fetch_news
 from app.analysis.ai import generate_summary
 from app.analysis.technicals import compute_technicals
-from app.analysis.translate import translate_summary
+from app.analysis.translate import translate_ai_data
 from app.report.generator import generate_report_html
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 async def generate_report(
     ticker: str,
-    tier: str = "basic",
+    tier: str = "full",
     language: str = "english",
 ) -> bytes:
     """
@@ -32,7 +32,7 @@ async def generate_report(
 
     Args:
         ticker:   NSE symbol, e.g. 'RELIANCE'
-        tier:     'basic' | 'full' | 'deep'
+        tier:     'full' | 'deep'
         language: 'english' or any key from SUPPORTED_LANGUAGES (e.g. 'hindi', 'tamil')
 
     Returns:
@@ -87,10 +87,10 @@ async def generate_report(
         generate_summary, ticker, quote, technicals, news, fo, fundamentals, tier
     )
 
-    # ── Translate summary if requested ────────────────────────────────────
+    # ── Translate all AI content if requested ─────────────────────────────
     if language != "english" and language in SUPPORTED_LANGUAGES:
-        ai_data["summary"] = await asyncio.to_thread(
-            translate_summary, ai_data["summary"], language
+        ai_data = await asyncio.to_thread(
+            translate_ai_data, ai_data, language
         )
 
     # ── Build HTML ────────────────────────────────────────────────────────

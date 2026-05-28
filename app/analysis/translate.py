@@ -1,10 +1,11 @@
 """
-AI-powered translation for stock report summaries.
+AI-powered translation for stock report summaries and AI data fields.
 
 Only narrative text is translated — numbers, tickers, and financial terms
 (RSI, MACD, PCR, MA50, P/E, etc.) are kept in English.
 """
 
+import json
 import logging
 
 import anthropic
@@ -52,6 +53,156 @@ Text to translate:
 {text}
 
 Translated text ({language} script only, no English header or label):"""
+
+
+_AI_DATA_PROMPT = """\
+Translate the following Indian stock market analysis fields to {language}.
+
+Return a valid JSON object with exactly these keys: "summary", "characterization", "verdict_note", "pros", "cons".
+
+Strict rules — follow exactly:
+1. Keep ALL numbers as-is (e.g., 58, ₹2,450, 15.3%, +2.1)
+2. Keep ALL ticker symbols in English (e.g., HAL, RELIANCE, INFY)
+3. Keep these technical/financial terms in English (do NOT translate or change spelling):
+   {preserve}
+4. Keep the ₹ currency symbol
+5. The "verdict" field is NOT in the input — do not add it
+6. "pros" and "cons" are arrays of strings — translate each string
+7. "verdict_note" is a short sentence — translate it
+8. Write naturally in {language} — not word-for-word robotic translation
+9. Return ONLY valid JSON — no markdown, no explanation, no code fences
+
+Input JSON:
+{input_json}
+
+Output (valid JSON only):"""
+
+
+def _extract_json(text: str) -> dict:
+    """Extract JSON object from model output, handling code fences and extra text."""
+    text = text.strip()
+    # Try direct parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # Strip code fences (```json ... ```)
+    if "```" in text:
+        parts = text.split("```")
+        for part in parts:
+            candidate = part.strip()
+            if candidate.startswith("json"):
+                candidate = candidate[4:].strip()
+            if candidate.startswith("{"):
+                try:
+                    return json.loads(candidate)
+                except json.JSONDecodeError:
+                    pass
+    # Find first { ... } block spanning the full object
+    start = text.find("{")
+    if start != -1:
+        end = text.rfind("}")
+        if end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except json.JSONDecodeError:
+                pass
+    raise json.JSONDecodeError("No valid JSON found", text, 0)
+
+
+def translate_ai_data(ai_data: dict, language: str) -> dict:
+    """
+    Translate all AI-generated text fields to the target language in a single API call.
+    Translates: summary, characterization, verdict_note, pros[], cons[]
+    Preserves: verdict (BULLISH/BEARISH/NEUTRAL), numbers, technical terms.
+    Falls back to English on any error.
+    """
+    language_name = SUPPORTED_LANGUAGES.get(language.lower())
+    if not language_name:
+        logger.warning("Unsupported language '%s' — returning English", language)
+        return ai_data
+
+    to_translate = {
+        "summary":         ai_data.get("summary", ""),
+        "characterization": ai_data.get("characterization", ""),
+        "verdict_note":    ai_data.get("verdict_note", ""),
+        "pros":            ai_data.get("pros", []),
+        "cons":            ai_data.get("cons", []),
+    }
+
+    prompt = _AI_DATA_PROMPT.format(
+        language=language_name,
+        preserve=_PRESERVE_TERMS,
+        input_json=json.dumps(to_translate, ensure_ascii=False, indent=2),
+    )
+
+    try:
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        message = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=4000,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = message.content[0].text.strip()
+        translated = _extract_json(raw)
+        result = dict(ai_data)
+        result["summary"]          = translated.get("summary",          ai_data.get("summary", ""))
+        result["characterization"] = translated.get("characterization", ai_data.get("characterization", ""))
+        result["verdict_note"]     = translated.get("verdict_note",     ai_data.get("verdict_note", ""))
+        result["pros"]             = translated.get("pros",             ai_data.get("pros", []))
+        result["cons"]             = translated.get("cons",             ai_data.get("cons", []))
+        logger.info("Translated ai_data to %s", language_name)
+        return result
+    except (json.JSONDecodeError, Exception) as exc:
+        logger.warning(
+            "JSON translation to %s failed (%s) — translating fields individually",
+            language_name, str(exc)[:80],
+        )
+        return _translate_fields_individually(ai_data, language, language_name)
+
+
+def _translate_fields_individually(ai_data: dict, language: str, language_name: str) -> dict:
+    """Fallback: translate each AI field with a separate simple API call."""
+    result = dict(ai_data)
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+    def _call(text: str, max_tok: int = 600) -> str:
+        prompt = _PROMPT_TEMPLATE.format(
+            language=language_name,
+            preserve=_PRESERVE_TERMS,
+            text=text,
+        )
+        try:
+            msg = client.messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=max_tok,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return msg.content[0].text.strip()
+        except Exception:
+            return text  # keep English on error
+
+    def _call_list(items: list[str]) -> list[str]:
+        if not items:
+            return items
+        combined = "\n".join(f"{i+1}. {s}" for i, s in enumerate(items))
+        translated_block = _call(combined, max_tok=800)
+        lines = [l.strip() for l in translated_block.splitlines() if l.strip()]
+        # Strip leading "1. ", "2. " numbering if present
+        out = []
+        for line in lines:
+            if line and line[0].isdigit() and ". " in line[:4]:
+                line = line.split(". ", 1)[1]
+            out.append(line)
+        return out if len(out) == len(items) else out[:len(items)] or items
+
+    result["summary"]          = _call(ai_data.get("summary", ""),          max_tok=1500)
+    result["characterization"] = _call(ai_data.get("characterization", ""), max_tok=400)
+    result["verdict_note"]     = _call(ai_data.get("verdict_note", ""),     max_tok=150)
+    result["pros"]             = _call_list(ai_data.get("pros", []))
+    result["cons"]             = _call_list(ai_data.get("cons", []))
+    logger.info("Individually translated ai_data fields to %s", language_name)
+    return result
 
 
 def translate_summary(text: str, language: str) -> str:

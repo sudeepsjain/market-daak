@@ -18,7 +18,6 @@ class OrderStatus(str, Enum):
 
 
 class ReportTier(str, Enum):
-    BASIC = "basic"
     FULL  = "full"
     DEEP  = "deep"
 
@@ -43,7 +42,7 @@ class Order(Base):
     razorpay_payment_id = Column(String(64), nullable=True)
     telegram_id         = Column(Integer, nullable=False, index=True)
     ticker              = Column(String(32), nullable=False)
-    tier                = Column(String(16), default=ReportTier.BASIC)
+    tier                = Column(String(16), default=ReportTier.FULL)
     language            = Column(String(16), default="english")
     amount_paise        = Column(Integer, nullable=False)
     status              = Column(String(16), default=OrderStatus.PENDING)

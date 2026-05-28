@@ -9,6 +9,7 @@ from app.report.helpers import (
     esc, no_data, stat_grid, tf,
     verdict_pill, progress_bar, parse_mcap_cr, risk_gauge_svg,
 )
+from app.report.report_labels import get_labels
 
 
 # ── Hero section ──────────────────────────────────────────────────────────────
@@ -21,7 +22,9 @@ def hero_section(
     fundamentals: dict,
     ai_data: dict,
     tier: str,
+    language: str = "english",
 ) -> str:
+    lbl       = get_labels(language)
     change    = quote.get("change_percent", 0) or 0
     net       = quote.get("net_change", 0) or 0
     sign      = "+" if change >= 0 else ""
@@ -32,10 +35,10 @@ def hero_section(
     verdict_html = verdict_pill(vdict)
 
     stat_boxes = [
-        ("Day High",  f"₹{quote['high']:,.2f}"        if quote.get("high")         else "—", ""),
-        ("Day Low",   f"₹{quote['low']:,.2f}"          if quote.get("low")          else "—", ""),
-        ("52W High",  f"₹{quote['week_high_52']:,.2f}" if quote.get("week_high_52") else "—", ""),
-        ("52W Low",   f"₹{quote['week_low_52']:,.2f}"  if quote.get("week_low_52")  else "—", ""),
+        (lbl["day_high"],  f"₹{quote['high']:,.2f}"        if quote.get("high")         else "—", ""),
+        (lbl["day_low"],   f"₹{quote['low']:,.2f}"          if quote.get("low")          else "—", ""),
+        (lbl["week_high"], f"₹{quote['week_high_52']:,.2f}" if quote.get("week_high_52") else "—", ""),
+        (lbl["week_low"],  f"₹{quote['week_low_52']:,.2f}"  if quote.get("week_low_52")  else "—", ""),
     ]
     boxes_html = "".join(
         f'<div class="hero-stat-box">'
@@ -58,7 +61,7 @@ def hero_section(
         {verdict_html}
       </div>
       <div class="hero-cmp-block">
-        <div class="hero-cmp-label">Current Market Price</div>
+        <div class="hero-cmp-label">{lbl["cmp_label"]}</div>
         <div class="hero-cmp-price">₹{cmp:,.2f}</div>
         <div class="hero-cmp-change" style="color:{chg_color}">
           {sign}{net:,.2f} &nbsp;({sign}{change}%)
@@ -121,7 +124,7 @@ def key_metrics_strip(quote: dict, technicals: dict, fundamentals: dict) -> str:
 
 # ── Company characterization ──────────────────────────────────────────────────
 
-def company_characterization(ai_data: dict, fundamentals: dict | None = None) -> str:
+def company_characterization(ai_data: dict, fundamentals: dict | None = None, language: str = "english") -> str:
     char = ai_data.get("characterization", "")
     # Supplement with yfinance long business summary if available and char is short
     yf_desc = (fundamentals or {}).get("company_description", "")
@@ -142,9 +145,10 @@ def company_characterization(ai_data: dict, fundamentals: dict | None = None) ->
         f'</div>'
         if sector or industry else ""
     )
+    lbl = get_labels(language)
     return (
         f'<div class="char-box">'
-        f'<div class="char-box-label">&#128202; About This Company</div>'
+        f'<div class="char-box-label">&#128202; {lbl["about_company"]}</div>'
         f'<div class="char-box-text">{esc(char)}</div>'
         f'{sector_html}'
         f'{note_html}'
@@ -468,15 +472,17 @@ def financial_health(f: dict) -> str:
 
 # ── Pros & Cons ───────────────────────────────────────────────────────────────
 
-def pros_cons_section(ai_data: dict) -> str:
+def pros_cons_section(ai_data: dict, language: str = "english") -> str:
     pros = ai_data.get("pros", [])
     cons = ai_data.get("cons", [])
     if not pros and not cons:
         return ""
 
+    lbl = get_labels(language)
+
     def items(lst, icon, icon_color):
         if not lst:
-            return '<li class="pc-list"><span class="pc-icon" style="color:{GREY}">—</span><span>No data available</span></li>'
+            return f'<li class="pc-list"><span class="pc-icon" style="color:{GREY}">—</span><span>No data available</span></li>'
         return "".join(
             f'<li><span class="pc-icon" style="color:{icon_color}">{icon}</span><span>{esc(p)}</span></li>'
             for p in lst
@@ -485,11 +491,11 @@ def pros_cons_section(ai_data: dict) -> str:
     return (
         f'<div class="pro-con-grid">'
         f'<div class="pros-col">'
-        f'<div class="pc-heading" style="color:{GREEN}">&#10003; Strengths</div>'
+        f'<div class="pc-heading" style="color:{GREEN}">&#10003; {lbl["strengths"]}</div>'
         f'<ul class="pc-list">{items(pros, "✓", GREEN)}</ul>'
         f'</div>'
         f'<div class="cons-col">'
-        f'<div class="pc-heading" style="color:{RED}">&#10007; Risks</div>'
+        f'<div class="pc-heading" style="color:{RED}">&#10007; {lbl["risks"]}</div>'
         f'<ul class="pc-list">{items(cons, "✗", RED)}</ul>'
         f'</div>'
         f'</div>'

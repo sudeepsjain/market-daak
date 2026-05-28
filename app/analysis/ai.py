@@ -2,7 +2,6 @@
 AI Summary — Claude Haiku (cheapest Anthropic model).
 
 Returns a structured dict with summary, characterization, pros, cons, verdict.
-All tiers generate pros/cons (Basic shows them locked/blurred in the report).
 """
 
 import json
@@ -20,13 +19,6 @@ _SYSTEM = (
 )
 
 _TIER_CFG = {
-    "basic": {
-        "summary_inst": (
-            "Write 2-3 sentences summarizing the key technical signal from the price and volume data. "
-            "Mention the RSI reading and what it implies, and note the volume signal."
-        ),
-        "max_tokens": 700,
-    },
     "full": {
         "summary_inst": (
             "Write 5-7 sentences covering: (1) price momentum and trend direction with specific MA context, "
@@ -69,7 +61,7 @@ def generate_summary(
     news: dict,
     fo: dict | None = None,
     fundamentals: dict | None = None,
-    tier: str = "basic",
+    tier: str = "full",
 ) -> dict:
     """
     Generate a structured AI analysis dict:
@@ -84,7 +76,7 @@ def generate_summary(
     """
     from app.config import settings
 
-    cfg = _TIER_CFG.get(tier, _TIER_CFG["basic"])
+    cfg = _TIER_CFG.get(tier, _TIER_CFG["full"])
 
     fo_line = ""
     if fo:
@@ -214,18 +206,12 @@ def _fallback_dict(ticker: str, technicals: dict, news: dict, tier: str) -> dict
         else "NEUTRAL"
     )
 
-    if tier == "basic":
-        summary = (
-            f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
-            f"indicating {rsi_sig.lower()} conditions."
-        )
-    else:
-        summary = (
-            f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
-            f"({rsi_sig.lower()}). "
-            f"Recent news sentiment is {news_lbl.lower()}. "
-            f"Key support at ₹{sup} and resistance at ₹{res}."
-        )
+    summary = (
+        f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
+        f"({rsi_sig.lower()}). "
+        f"Recent news sentiment is {news_lbl.lower()}. "
+        f"Key support at ₹{sup} and resistance at ₹{res}."
+    )
 
     return {
         "summary": summary,

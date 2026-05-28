@@ -2,12 +2,11 @@
 Telegram bot — entry point.
 
 Commands:
-  /start              — welcome message
-  /report TICKER      — basic report (₹29)
-  /report TICKER full — full report with F&O (₹49)
-  /report TICKER deep — deep report (₹99)
-  /cancel             — cancel a pending order
-  /help               — usage instructions
+  /start               — welcome message
+  /report TICKER       — full report (₹49, default)
+  /report TICKER deep  — deep report (₹99)
+  /cancel              — cancel a pending order
+  /help                — usage instructions
 
 Flow:
   1. User sends /report RELIANCE
@@ -49,7 +48,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-VALID_TIERS    = {"basic", "full", "deep"}
+VALID_TIERS    = {"full", "deep"}
 VALID_LANGUAGES = set(SUPPORTED_LANGUAGES.keys())
 
 # Markdown V2 requires escaping these characters
@@ -73,14 +72,14 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     name = _esc(user.first_name or "there")
     text = (
         f"👋 Welcome to *Market Daak*, {name}\\!\n\n"
-        "Get instant NSE stock reports with live data, technicals, and F&O snapshots\\.\n\n"
+        "Get instant NSE stock reports with live data, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
         "*Reports:*\n"
-        "  📄 Basic ₹29 — Price \\+ Technicals \\+ AI Summary\n"
-        "  📊 Full ₹49 — \\+ Fundamentals \\+ F&O \\+ News\n"
-        "  🔬 Deep ₹99 — \\+ Chart \\+ Sector \\+ Shareholding\n\n"
+        "  📊 Full ₹49 — Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI Summary\n"
+        "  🔬 Deep ₹99 — \\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF Calculator\n\n"
         "*Commands:*\n"
-        "  `/report RELIANCE` — basic report \\(English\\)\n"
-        "  `/report RELIANCE full hindi` — full report in Hindi\n"
+        "  `/report RELIANCE` — full report \\(English\\)\n"
+        "  `/report RELIANCE hindi` — full report in Hindi\n"
+        "  `/report RELIANCE deep` — deep report in English\n"
         "  `/report RELIANCE deep tamil` — deep report in Tamil\n"
         "  `/cancel` — cancel a pending unpaid order\n\n"
         "*Languages:* hindi, tamil, telugu, kannada, malayalam,\n"
@@ -94,18 +93,17 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang_list = ", ".join(f"`{l}`" for l in sorted(VALID_LANGUAGES))
     text = (
         "📖 *How to use Market Daak*\n\n"
-        "1\\. Send `/report TICKER TIER LANGUAGE`\n"
+        "1\\. Send `/report TICKER \\[TIER\\] \\[LANGUAGE\\]`\n"
         "2\\. Pay via the UPI link — report arrives automatically\n\n"
         "*Tiers:*\n"
-        "  `basic` — ₹29\n"
-        "  `full` — ₹49 \\(\\+ F&O \\+ news\\)\n"
-        "  `deep` — ₹99 \\(\\+ chart \\+ sector \\+ shareholding\\)\n\n"
+        "  `full` — ₹49 \\(Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI\\)\n"
+        "  `deep` — ₹99 \\(\\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF\\)\n\n"
         f"*Languages \\(optional\\):* {lang_list}\n\n"
         "*Examples:*\n"
-        "  `/report TCS` — basic, English\n"
-        "  `/report INFY full` — full, English\n"
-        "  `/report HAL deep hindi` — deep, Hindi\n"
-        "  `/report RELIANCE basic tamil` — basic, Tamil\n\n"
+        "  `/report TCS` — full, English\n"
+        "  `/report INFY hindi` — full, Hindi\n"
+        "  `/report HAL deep` — deep, English\n"
+        "  `/report RELIANCE deep tamil` — deep, Tamil\n\n"
         "⚠️ _Data from NSE via Kite Connect\\. Not SEBI registered advice\\._"
     )
     await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN_V2)
@@ -124,18 +122,22 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     ticker   = args[0].upper().strip()
-    tier     = "basic"
+    tier     = "full"
     language = "english"
 
     if len(args) >= 2:
         tier_arg = args[1].lower().strip()
-        if tier_arg not in VALID_TIERS:
+        if tier_arg in VALID_TIERS:
+            tier = tier_arg
+        elif tier_arg in SUPPORTED_LANGUAGES:
+            # /report TICKER LANGUAGE (no tier given) — treat second arg as language
+            language = tier_arg
+        else:
             await update.message.reply_text(
-                f"Unknown tier `{_esc(tier_arg)}`\\. Valid: `basic`, `full`, `deep`",
+                f"Unknown tier or language `{_esc(tier_arg)}`\\. Tiers: `full`, `deep`",
                 parse_mode=ParseMode.MARKDOWN_V2,
             )
             return
-        tier = tier_arg
 
     if len(args) >= 3:
         lang_arg = args[2].lower().strip()

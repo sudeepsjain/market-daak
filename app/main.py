@@ -11,6 +11,7 @@ import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -81,6 +82,32 @@ async def landing():
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+# ── Sample reports ────────────────────────────────────────────────────────────
+
+_SAMPLES_DIR = Path(__file__).parent / "samples"
+
+@app.get("/sample/{tier}", response_class=HTMLResponse)
+async def sample_report(tier: str):
+    if tier not in ("full", "deep"):
+        raise HTTPException(status_code=404, detail="Unknown tier")
+    path = _SAMPLES_DIR / f"{tier}.html"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Sample not found")
+    return HTMLResponse(content=path.read_text(encoding="utf-8"))
+
+
+@app.get("/sample/{tier}/{language}", response_class=HTMLResponse)
+async def sample_report_lang(tier: str, language: str):
+    if tier not in ("full", "deep"):
+        raise HTTPException(status_code=404, detail="Unknown tier")
+    path = _SAMPLES_DIR / f"{tier}_{language}.html"
+    if not path.exists():
+        path = _SAMPLES_DIR / f"{tier}.html"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Sample not found")
+    return HTMLResponse(content=path.read_text(encoding="utf-8"))
 
 
 # ── Razorpay Webhook ─────────────────────────────────────────────────────────
