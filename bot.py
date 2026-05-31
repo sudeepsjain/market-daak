@@ -169,13 +169,9 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from app.health import get_service_status
     health = await get_service_status()
     if not health.ready:
-        reason = _esc(health.reason)
-        token_date = _esc(health.kite_token_date or "unknown")
         await msg.edit_text(
             "🔧 *Services not active yet*\n\n"
-            f"_{reason}_\n\n"
-            "Our market data connection requires a daily refresh\\. "
-            "Reports will be available once the system is ready\\. "
+            f"_{_esc(health.reason)}_\n\n"
             "Please try again after *9:15 AM IST*\\.",
             parse_mode=ParseMode.MARKDOWN_V2,
         )

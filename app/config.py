@@ -15,9 +15,6 @@ class Settings(BaseSettings):
     analysis_model: str = "CLAUDE_HAIKU_4_5"
     translation_model: str = "GEMINI2_5"
 
-    # Date the Kite access token was last refreshed (YYYY-MM-DD, IST).
-    # Payments are blocked if this doesn't match today — refresh daily via refresh_kite_token.py.
-    kite_token_date: str = ""
 
     razorpay_key_id: str
     razorpay_key_secret: str

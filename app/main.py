@@ -224,15 +224,13 @@ async def update_kite_token(request: Request):
     if not new_token:
         raise HTTPException(status_code=400, detail="access_token required")
 
-    from datetime import datetime, timezone, timedelta
     from app.data.kite import set_access_token
-    from app.health import set_kite_token_date
+    from app.health import invalidate_kite_cache
 
     set_access_token(new_token)
-    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
-    set_kite_token_date(today_ist)
-    logger.info("Kite access token + date updated via admin endpoint (%s)", today_ist)
-    return {"status": "ok", "token_date": today_ist}
+    invalidate_kite_cache()
+    logger.info("Kite access token updated via admin endpoint")
+    return {"status": "ok"}
 
 
 # ── Internal helpers ─────────────────────────────────────────────────────────
