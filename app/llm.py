@@ -57,9 +57,11 @@ def get_llm(alias: str) -> BaseChatModel:
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
         from app.config import settings
+        # Pass key explicitly; fall back to env var GEMINI_API_KEY/GOOGLE_API_KEY if empty
+        api_key = settings.gemini_api_key or None
         return ChatGoogleGenerativeAI(
             model=model_id,
-            google_api_key=settings.gemini_api_key,
+            google_api_key=api_key,
             **extra,
         )
 

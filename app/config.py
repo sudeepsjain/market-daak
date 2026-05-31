@@ -8,7 +8,7 @@ class Settings(BaseSettings):
 
     telegram_bot_token: str
     anthropic_api_key: str
-    gemini_api_key: str = ""  # optional at startup — health check catches missing key
+    gemini_api_key: str
 
     # LLM model selection — change these to swap providers without touching code.
     # See app/llm.py for all valid aliases.
