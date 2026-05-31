@@ -27,7 +27,7 @@ from app.data.kite import get_kite, get_ohlc_history, get_quote
 from app.data.news import fetch_news
 from app.analysis.ai import generate_summary
 from app.analysis.technicals import compute_technicals
-from app.analysis.translate import translate_ai_data
+from app.analysis.translate import translate_ai_data, get_usage_summary
 from app.report.generator import generate_report_html
 
 TICKER      = sys.argv[1].upper() if len(sys.argv) > 1 else "INFY"
@@ -104,6 +104,14 @@ async def main():
         print(f"  → {tier}.html updated (English alias)\n")
 
     print("✅ All samples generated in app/samples/")
+
+    u = get_usage_summary()
+    print(f"\n── Gemini API Usage ─────────────────────────")
+    print(f"  Calls        : {u['calls']}")
+    print(f"  Input tokens : {u['input_tokens']:,}")
+    print(f"  Output tokens: {u['output_tokens']:,}")
+    print(f"  Total tokens : {u['total_tokens']:,}")
+    print(f"  Est. cost    : ${u['estimated_usd']:.4f} USD  (@ $0.15/M in, $0.60/M out)")
 
 
 if __name__ == "__main__":

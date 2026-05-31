@@ -8,6 +8,16 @@ class Settings(BaseSettings):
 
     telegram_bot_token: str
     anthropic_api_key: str
+    gemini_api_key: str
+
+    # LLM model selection — change these to swap providers without touching code.
+    # See app/llm.py for all valid aliases.
+    analysis_model: str = "CLAUDE_HAIKU_4_5"
+    translation_model: str = "GEMINI2_5"
+
+    # Date the Kite access token was last refreshed (YYYY-MM-DD, IST).
+    # Payments are blocked if this doesn't match today — refresh daily via refresh_kite_token.py.
+    kite_token_date: str = ""
 
     razorpay_key_id: str
     razorpay_key_secret: str

@@ -25,13 +25,14 @@ async def main():
     language = sys.argv[3].lower() if len(sys.argv) > 3 else "english"
 
     print(f"Generating {tier}/{language} report for {ticker}...")
-    html_bytes = await generate_report(ticker, tier, language)
+    html_bytes, usage = await generate_report(ticker, tier, language)
 
     reports_dir = Path("reports")
     lang_suffix = f"_{language}" if language != "english" else ""
     pattern = f"{ticker}_{tier}{lang_suffix}_*.html"
     saved = sorted(reports_dir.glob(pattern))[-1]
     print(f"✅ Report saved to {saved}  ({len(html_bytes):,} bytes)")
+    print(f"   model={usage['model_used']}  retries={usage['retry_count']}  tokens={usage['input_tokens']}in/{usage['output_tokens']}out")
 
 
 if __name__ == "__main__":

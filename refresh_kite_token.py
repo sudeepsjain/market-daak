@@ -25,7 +25,10 @@ import os
 import re
 import sys
 import webbrowser
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
+
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -141,8 +144,10 @@ def main():
     try:
         session_data = kite.generate_session(request_token, api_secret=api_secret)
         access_token = session_data["access_token"]
+        today_ist = datetime.now(_IST).strftime("%Y-%m-%d")
         _update_env_file("KITE_ACCESS_TOKEN", access_token)
-        print(f"\n✅ Token refreshed: {access_token[:8]}...{access_token[-4:]}")
+        _update_env_file("KITE_TOKEN_DATE", today_ist)
+        print(f"\n✅ Token refreshed: {access_token[:8]}...{access_token[-4:]} (date: {today_ist})")
 
         if args.push:
             push_to_railway(access_token)

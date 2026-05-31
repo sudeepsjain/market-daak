@@ -71,7 +71,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     name = _esc(user.first_name or "there")
     text = (
-        f"👋 Welcome to *Market Daak*, {name}\\!\n\n"
+        f"👋 Welcome to *Market Dak*, {name}\\!\n\n"
         "Get instant NSE stock reports with live data, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
         "*Reports:*\n"
         "  📊 Full ₹49 — Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI Summary\n"
@@ -92,7 +92,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang_list = ", ".join(f"`{l}`" for l in sorted(VALID_LANGUAGES))
     text = (
-        "📖 *How to use Market Daak*\n\n"
+        "📖 *How to use Market Dak*\n\n"
         "1\\. Send `/report TICKER \\[TIER\\] \\[LANGUAGE\\]`\n"
         "2\\. Pay via the UPI link — report arrives automatically\n\n"
         "*Tiers:*\n"
@@ -161,7 +161,28 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     amount_inr = amount_paise // 100
 
     msg = await update.message.reply_text(
-        f"⏳ Checking for pending orders\\.\\.\\.",
+        "⏳ Checking services\\.\\.\\.",
+        parse_mode=ParseMode.MARKDOWN_V2,
+    )
+
+    # ── Service health gate ───────────────────────────────────────────────────
+    from app.health import get_service_status
+    health = await get_service_status()
+    if not health.ready:
+        reason = _esc(health.reason)
+        token_date = _esc(health.kite_token_date or "unknown")
+        await msg.edit_text(
+            "🔧 *Services not active yet*\n\n"
+            f"_{reason}_\n\n"
+            "Our market data connection requires a daily refresh\\. "
+            "Reports will be available once the system is ready\\. "
+            "Please try again after *9:15 AM IST*\\.",
+            parse_mode=ParseMode.MARKDOWN_V2,
+        )
+        return
+
+    await msg.edit_text(
+        "⏳ Checking for pending orders\\.\\.\\.",
         parse_mode=ParseMode.MARKDOWN_V2,
     )
 
@@ -298,7 +319,7 @@ async def main():
     app.add_handler(CommandHandler("cancel", cmd_cancel))
     app.add_handler(MessageHandler(filters.COMMAND, unknown_command))
 
-    logger.info("Market Daak bot starting...")
+    logger.info("Market Dak bot starting...")
     await app.run_polling(drop_pending_updates=True)
 
 

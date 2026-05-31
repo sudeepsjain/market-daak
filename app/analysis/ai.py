@@ -1,5 +1,5 @@
 """
-AI Summary — Claude Haiku (cheapest Anthropic model).
+AI stock analysis — LangChain-backed, model selected via ANALYSIS_MODEL env var.
 
 Returns a structured dict with summary, characterization, pros, cons, verdict.
 """
@@ -7,7 +7,10 @@ Returns a structured dict with summary, characterization, pros, cons, verdict.
 import json
 import logging
 
-import anthropic
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.output_parsers import JsonOutputParser
+
+from app.llm import get_llm
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +56,18 @@ _TIER_CFG = {
     },
 }
 
+_json_parser = JsonOutputParser()
+
+_usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
+
+
+def reset_usage() -> None:
+    _usage["input_tokens"] = _usage["output_tokens"] = 0
+
+
+def get_usage() -> dict:
+    return dict(_usage)
+
 
 def generate_summary(
     ticker: str,
@@ -66,18 +81,72 @@ def generate_summary(
     """
     Generate a structured AI analysis dict:
     {
-        "summary": str,           # narrative paragraph(s)
-        "characterization": str,  # 2-line plain-English "what does X do"
-        "pros": list[str],        # 4 bullet points
-        "cons": list[str],        # 4 bullet points
-        "verdict": str,           # "BULLISH" | "BEARISH" | "NEUTRAL"
-        "verdict_note": str,      # 1-line supporting note
+        "summary": str,
+        "characterization": str,
+        "pros": list[str],
+        "cons": list[str],
+        "verdict": str,        # "BULLISH" | "BEARISH" | "NEUTRAL"
+        "verdict_note": str,
     }
+    Model is selected from ANALYSIS_MODEL env var via app/llm.py.
     """
     from app.config import settings
 
     cfg = _TIER_CFG.get(tier, _TIER_CFG["full"])
+    data_block = _build_data_block(ticker, quote, technicals, news, fo, fundamentals, tier)
 
+    prompt = f"""{cfg['summary_inst']}
+
+{data_block}
+
+Respond with ONLY this JSON (no extra text, no markdown):
+{{
+  "summary": "<narrative per the instruction above>",
+  "characterization": "<3-5 sentences: what does this company do in plain English, which sector it operates in (e.g. IT services, FMCG, banking), its approximate scale/market position in India, what product or service it is best known for, and one observation about its financial profile visible in the data above>",
+  "verdict": "<BULLISH or BEARISH or NEUTRAL based strictly on the technical data above>",
+  "verdict_note": "<1-2 sentences explaining the verdict with specific data points>",
+  "pros": [
+    "<strength 1: 20-25 words, cite actual numbers from the data above>",
+    "<strength 2: 20-25 words>",
+    "<strength 3: 20-25 words>",
+    "<strength 4: 20-25 words>"
+  ],
+  "cons": [
+    "<risk 1: 20-25 words, cite actual numbers from the data above>",
+    "<risk 2: 20-25 words>",
+    "<risk 3: 20-25 words>",
+    "<risk 4: 20-25 words>"
+  ]
+}}"""
+
+    try:
+        llm = get_llm(settings.analysis_model)
+        messages = [
+            SystemMessage(content=_SYSTEM),
+            HumanMessage(content=prompt),
+        ]
+        response = llm.invoke(messages)
+        raw = response.content if hasattr(response, "content") else str(response)
+        if hasattr(response, "usage_metadata") and response.usage_metadata:
+            meta = response.usage_metadata
+            _usage["input_tokens"]  += meta.get("input_tokens", 0)
+            _usage["output_tokens"] += meta.get("output_tokens", 0)
+        return _parse_response(raw, ticker, technicals, news, tier)
+
+    except Exception as exc:
+        logger.warning("AI summary failed (%s): %s — using fallback", settings.analysis_model, exc)
+        return _fallback_dict(ticker, technicals, news, tier)
+
+
+def _build_data_block(
+    ticker: str,
+    quote: dict,
+    technicals: dict,
+    news: dict,
+    fo: dict | None,
+    fundamentals: dict | None,
+    tier: str,
+) -> str:
     fo_line = ""
     if fo:
         fo_line = f"\nF&O: PCR={fo.get('pcr','—')} ({fo.get('pcr_signal','—')}), Max Pain=₹{fo.get('max_pain','—')}"
@@ -111,7 +180,7 @@ def generate_summary(
             f"\nBB Upper=₹{technicals.get('bb_upper','—')}, BB Lower=₹{technicals.get('bb_lower','—')}"
         )
 
-    data_block = (
+    return (
         f"Stock: {ticker}\n"
         f"CMP: ₹{quote.get('last_price','—')}  |  Change: {quote.get('change_percent','—')}%  "
         f"|  Prev Close: ₹{quote.get('prev_close','—')}\n"
@@ -126,45 +195,6 @@ def generate_summary(
         f"({news.get('positive_count',0)} positive, {news.get('negative_count',0)} negative)"
         f"{fund_lines}"
     )
-
-    prompt = f"""{cfg['summary_inst']}
-
-{data_block}
-
-Respond with ONLY this JSON (no extra text, no markdown):
-{{
-  "summary": "<narrative per the instruction above>",
-  "characterization": "<3-5 sentences: what does this company do in plain English, which sector it operates in (e.g. IT services, FMCG, banking), its approximate scale/market position in India, what product or service it is best known for, and one observation about its financial profile visible in the data above>",
-  "verdict": "<BULLISH or BEARISH or NEUTRAL based strictly on the technical data above>",
-  "verdict_note": "<1-2 sentences explaining the verdict with specific data points>",
-  "pros": [
-    "<strength 1: 20-25 words, cite actual numbers from the data above>",
-    "<strength 2: 20-25 words>",
-    "<strength 3: 20-25 words>",
-    "<strength 4: 20-25 words>"
-  ],
-  "cons": [
-    "<risk 1: 20-25 words, cite actual numbers from the data above>",
-    "<risk 2: 20-25 words>",
-    "<risk 3: 20-25 words>",
-    "<risk 4: 20-25 words>"
-  ]
-}}"""
-
-    try:
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-        msg = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=cfg["max_tokens"],
-            system=_SYSTEM,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = msg.content[0].text.strip()
-        return _parse_response(raw, ticker, technicals, news, tier)
-
-    except Exception as exc:
-        logger.warning("AI summary failed: %s — using fallback", exc)
-        return _fallback_dict(ticker, technicals, news, tier)
 
 
 def _parse_response(raw: str, ticker: str, technicals: dict, news: dict, tier: str) -> dict:
@@ -206,15 +236,13 @@ def _fallback_dict(ticker: str, technicals: dict, news: dict, tier: str) -> dict
         else "NEUTRAL"
     )
 
-    summary = (
-        f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
-        f"({rsi_sig.lower()}). "
-        f"Recent news sentiment is {news_lbl.lower()}. "
-        f"Key support at ₹{sup} and resistance at ₹{res}."
-    )
-
     return {
-        "summary": summary,
+        "summary": (
+            f"{ticker} is showing a {trend.lower()} technical setup with RSI at {rsi14} "
+            f"({rsi_sig.lower()}). "
+            f"Recent news sentiment is {news_lbl.lower()}. "
+            f"Key support at ₹{sup} and resistance at ₹{res}."
+        ),
         "characterization": f"{ticker} is an NSE-listed stock. Data shown is for informational purposes only.",
         "verdict": verdict,
         "verdict_note": f"Based on {trend.lower()} trend signals and RSI at {rsi14}.",

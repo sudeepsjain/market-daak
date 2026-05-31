@@ -34,12 +34,12 @@ async def lifespan(app: FastAPI):
     await create_tables()
 
     _bot_application = await _start_bot()
-    logger.info("Market Daak API + bot started.")
+    logger.info("Market Dak API + bot started.")
     yield
 
     if _bot_application:
         await _stop_bot(_bot_application)
-    logger.info("Market Daak API shutting down.")
+    logger.info("Market Dak API shutting down.")
 
 
 async def _start_bot():
@@ -67,7 +67,7 @@ async def _stop_bot(application):
     logger.info("Telegram bot stopped.")
 
 
-app = FastAPI(title="Market Daak API", lifespan=lifespan)
+app = FastAPI(title="Market Dak API", lifespan=lifespan)
 
 
 # ── Landing page ─────────────────────────────────────────────────────────────
@@ -80,8 +80,14 @@ async def landing():
 # ── Health ───────────────────────────────────────────────────────────────────
 
 @app.get("/health")
-async def health():
-    return {"status": "ok"}
+async def health(force: bool = False):
+    """
+    Detailed service health. Add ?force=true to bypass cache and re-ping all services.
+    Returns 200 always — check the 'ready' field to determine if payments can proceed.
+    """
+    from app.health import get_service_status
+    status = await get_service_status(force=force)
+    return status.to_dict()
 
 
 # ── Sample reports ────────────────────────────────────────────────────────────
@@ -165,10 +171,10 @@ async def _deliver_report(razorpay_order_id: str, razorpay_payment_id: str, tele
 
         language = getattr(order, "language", "english") or "english"
         try:
-            html_bytes = await generate_report(order.ticker, order.tier, language)
+            html_bytes, usage = await generate_report(order.ticker, order.tier, language)
             await _send_report_to_telegram(telegram_id, order.ticker, order.tier, language, html_bytes)
             await mark_order_delivered(session, order.id)
-            await record_report(session, order.id, telegram_id, order.ticker, order.tier)
+            await record_report(session, order.id, telegram_id, order.ticker, order.tier, **usage)
             logger.info("Report delivered to telegram_id=%d for %s", telegram_id, order.ticker)
         except Exception as exc:
             logger.exception("Failed to generate/deliver report: %s", exc)
@@ -218,10 +224,15 @@ async def update_kite_token(request: Request):
     if not new_token:
         raise HTTPException(status_code=400, detail="access_token required")
 
+    from datetime import datetime, timezone, timedelta
     from app.data.kite import set_access_token
+    from app.health import set_kite_token_date
+
     set_access_token(new_token)
-    logger.info("Kite access token updated via admin endpoint")
-    return {"status": "ok"}
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+    set_kite_token_date(today_ist)
+    logger.info("Kite access token + date updated via admin endpoint (%s)", today_ist)
+    return {"status": "ok", "token_date": today_ist}
 
 
 # ── Internal helpers ─────────────────────────────────────────────────────────
@@ -278,13 +289,13 @@ async def _notify_failure(telegram_id: int, ticker: str, refunded: bool = False)
         message = (
             f"⚠️ Sorry, we hit an error generating your {ticker} report. "
             f"Your payment has been fully refunded — it should reflect within 5–7 business days. "
-            f"Contact @MarketDaakBot if you have questions."
+            f"Contact @MarketDakBot if you have questions."
         )
     else:
         message = (
             f"⚠️ Sorry, we hit an error generating your {ticker} report. "
             f"Your payment has been recorded and we'll deliver the report or refund shortly. "
-            f"Contact @MarketDaakBot if this persists."
+            f"Contact @MarketDakBot if this persists."
         )
     async with httpx.AsyncClient() as client:
         await client.post(
