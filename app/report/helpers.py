@@ -68,6 +68,12 @@ def stat_grid(specs: list[tuple[str, str, str, str]], n_cols: int) -> str:
     return f'<div class="stat-grid {col_class}">{cards}</div>'
 
 
+def price_date(quote: dict) -> str:
+    """Session date of the quote's closing price, e.g. "11 Dec 2026" ("" if unknown)."""
+    as_of = quote.get("as_of")
+    return f"{as_of:%d %b %Y}" if as_of else ""
+
+
 def no_data(msg: str) -> str:
     return f'<div class="no-data">{esc(msg)}</div>'
 

@@ -4,7 +4,7 @@ HTML section renderers for the Know Your Company (KYC) report.
 
 from app.report.helpers import (
     AMBER, BORDER, GOLD, GREEN, GREY, LIGHT, NAVY, ORANGE, RED, WHITE,
-    esc, no_data, progress_bar, stat_grid, tf,
+    esc, no_data, price_date, progress_bar, stat_grid, tf,
 )
 
 
@@ -34,10 +34,13 @@ def company_snapshot(ticker: str, company_name: str, quote: dict, fundamentals: 
     chg_color = GREEN if (chg_pct or 0) >= 0 else RED
     chg_sign  = "+" if (chg_pct or 0) >= 0 else ""
 
+    closed_on = price_date(quote)
+    chg_tip = f"{chg_sign}{_fmt(chg_pct)}%" + (f" on {closed_on}" if closed_on else "")
+
     emp_str = f"{employees:,}" if isinstance(employees, int) else "—"
 
     specs = [
-        ("CMP",          f"₹{_fmt(cmp, decimals=2)}", f'{chg_sign}{_fmt(chg_pct)}% today', chg_color),
+        ("Closing Price", f"₹{_fmt(cmp, decimals=2)}", chg_tip,                             chg_color),
         ("Market Cap",   str(mcap or "—"),             "",                                   NAVY),
         ("Sector",       str(sector or "—"),            str(industry or ""),                  GOLD),
         ("Headquarters", str(hq_city or "—"),          "",                                   GREY),

@@ -6,7 +6,7 @@ All functions return an HTML string fragment.
 from app.report.helpers import (
     AMBER, BORDER, DARK, GREEN, GREY, GOLD, LIGHT, MID, NAVY,
     ORANGE, RED, TEAL, WHITE,
-    esc, no_data, stat_grid, tf,
+    esc, no_data, price_date, stat_grid, tf,
     verdict_pill, progress_bar, parse_mcap_cr, risk_gauge_svg,
 )
 from app.report.report_labels import get_labels
@@ -30,6 +30,8 @@ def hero_section(
     sign      = "+" if change >= 0 else ""
     chg_color = "#4ade80" if change >= 0 else "#f87171"
     cmp       = quote.get("last_price", 0)
+    closed_on = price_date(quote)
+    cmp_label = lbl["close_label"] + (f" · {closed_on}" if closed_on else "")
 
     vdict = ai_data.get("verdict", "NEUTRAL")
     verdict_html = verdict_pill(vdict)
@@ -61,7 +63,7 @@ def hero_section(
         {verdict_html}
       </div>
       <div class="hero-cmp-block">
-        <div class="hero-cmp-label">{lbl["cmp_label"]}</div>
+        <div class="hero-cmp-label">{cmp_label}</div>
         <div class="hero-cmp-price">₹{cmp:,.2f}</div>
         <div class="hero-cmp-change" style="color:{chg_color}">
           {sign}{net:,.2f} &nbsp;({sign}{change}%)
@@ -1280,7 +1282,7 @@ def price_snapshot(quote: dict) -> str:
     return f"""
 <div class="price-hero">
   <div class="hero-cmp">
-    <div class="hero-cmp-label">Current Market Price</div>
+    <div class="hero-cmp-label">Closing Price</div>
     <div class="hero-cmp-price">₹{quote['last_price']:,.2f}</div>
     <div class="hero-cmp-change" style="color:{chg_color}">{sign}{net:,.2f} ({sign}{change}%)</div>
   </div>
