@@ -634,7 +634,7 @@ def landing_page_html() -> str:
   <div class="container">
     <div class="section-label" data-i18n="pricing_label">Pricing</div>
     <div class="section-title" data-i18n="pricing_title">Pick Your Depth</div>
-    <div class="section-sub" data-i18n="pricing_sub">All reports include live NSE data and plain-English explanations. No recurring charges.</div>
+    <div class="section-sub" data-i18n="pricing_sub">All reports include end-of-day NSE data and plain-English explanations. No recurring charges.</div>
     <div class="tier-grid">
 
       <div class="tier-card" style="border-color:#0891b2">
@@ -658,9 +658,9 @@ def landing_page_html() -> str:
         <div class="tier-badge" data-i18n="pricing_popular">Most Popular</div>
         <div class="tier-name">Full Analysis</div>
         <div class="tier-price">&#8377;49 <span>/ report</span></div>
-        <div class="tier-desc" data-i18n="full_desc">Complete technical &amp; F&amp;O analysis &mdash; live price action, momentum, news, and AI verdict in plain language.</div>
+        <div class="tier-desc" data-i18n="full_desc">Complete technical &amp; F&amp;O analysis &mdash; price action, momentum, news, and AI verdict in plain language.</div>
         <ul class="tier-features">
-          <li><span class="tick">&#10003;</span> Live CMP, volume &amp; change%</li>
+          <li><span class="tick">&#10003;</span> Closing price, volume &amp; change%</li>
           <li><span class="tick">&#10003;</span> RSI, MACD, trend &amp; MA stacking</li>
           <li><span class="tick">&#10003;</span> Support &amp; resistance levels</li>
           <li><span class="tick">&#10003;</span> P/E, ROE, ROCE, D/E, EPS</li>
@@ -713,7 +713,7 @@ def landing_page_html() -> str:
   <div class="container">
     <div class="section-label" data-i18n="sample_label">See Before You Buy</div>
     <div class="section-title" data-i18n="sample_title">Sample Reports</div>
-    <div class="section-sub" data-i18n="sample_sub">Live reports generated for INFY. Click to open in a new tab &mdash; no payment required.</div>
+    <div class="section-sub" data-i18n="sample_sub">Actual reports generated for INFY. Click to open in a new tab &mdash; no payment required.</div>
     <div class="sample-grid">
 
       <a class="sample-card" href="/sample/kyc" data-sample-tier="kyc" target="_blank" rel="noopener" style="border-color:#bee3f8">
@@ -735,7 +735,7 @@ def landing_page_html() -> str:
         <div class="sample-ticker">INFY</div>
         <div class="sample-price">₹49</div>
         <div class="sample-includes" data-i18n="sample_full_inc">
-          <div>📊 Live quote &amp; technical indicators</div>
+          <div>📊 End-of-day price &amp; technical indicators</div>
           <div>📰 Latest news &amp; sentiment</div>
           <div>💹 F&amp;O snapshot (PCR, OI, Max Pain)</div>
           <div>🤖 AI narrative &amp; verdict</div>

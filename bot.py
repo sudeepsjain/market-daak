@@ -72,7 +72,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     name = _esc(user.first_name or "there")
     text = (
         f"👋 Welcome to *Market Dak*, {name}\\!\n\n"
-        "Get instant NSE stock reports with live data, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
+        "Get instant NSE stock reports with end\\-of\\-day prices, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
         "*Reports:*\n"
         "  📊 Full ₹49 — Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI Summary\n"
         "  🔬 Deep ₹99 — \\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF Calculator\n"
