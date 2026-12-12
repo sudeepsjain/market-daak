@@ -1,25 +1,26 @@
 """
 F&O Snapshot — PCR, Max Pain, top OI strikes.
 
-Uses Kite Connect NFO instruments + live quotes.
-This is the hardest-to-replicate feature: authenticated broker data,
-not available via web scraping or ChatGPT.
+Built from the NSE F&O (FO) UDiFF bhavcopy — end-of-day open interest per
+contract. OI is inherently an EOD figure, so this is if anything more correct
+than sampling live quotes, and it needs no broker auth or token refresh.
+This remains the hardest-to-replicate feature: exchange OI data, not something
+web scraping or ChatGPT surfaces.
 """
 
 import logging
 from collections import defaultdict
 from datetime import date
 
-from kiteconnect import KiteConnect
-
-from app.data.kite import get_fo_instruments, get_options_quotes
+from app.data.bhavcopy import latest_fo_bhavcopy
 
 logger = logging.getLogger(__name__)
 
 
-def get_fo_snapshot(kite: KiteConnect, underlying: str) -> dict | None:
+def get_fo_snapshot(underlying: str, upto: date | None = None) -> dict | None:
     """
-    Compute F&O snapshot for the nearest expiry of `underlying`.
+    Compute F&O snapshot for the nearest expiry of `underlying` from the latest
+    available F&O bhavcopy.
 
     Returns dict with:
         expiry, pcr, max_pain, iv_avg,
@@ -29,42 +30,35 @@ def get_fo_snapshot(kite: KiteConnect, underlying: str) -> dict | None:
         highest_oi_ce, highest_oi_pe,   # single strike with max OI
     Returns None if the stock has no F&O data.
     """
-    instruments = get_fo_instruments(kite, underlying)
-    if not instruments:
-        logger.info("No F&O instruments found for %s", underlying)
+    underlying = underlying.strip().upper()
+
+    result = latest_fo_bhavcopy(upto=upto)
+    if result is None:
+        logger.info("No F&O bhavcopy available near %s", upto or "today")
+        return None
+    trade_date, fo_df = result
+
+    rows = fo_df[fo_df["underlying"] == underlying]
+    if rows.empty:
+        logger.info("No F&O contracts found for %s in bhavcopy %s", underlying, trade_date)
         return None
 
-    # ── Select nearest expiry ───────────────────────────────────────────────
-    today = date.today()
-    expiries = sorted({
-        inst["expiry"] for inst in instruments if inst["expiry"] and inst["expiry"] >= today
-    })
+    # ── Select nearest expiry (>= trade date) ───────────────────────────────
+    expiries = sorted({e for e in rows["expiry"] if e and e >= trade_date})
     if not expiries:
         return None
     nearest_expiry = expiries[0]
-
-    # Filter to nearest expiry only
-    expiry_instruments = [
-        inst for inst in instruments
-        if inst["expiry"] == nearest_expiry
-    ]
-
-    # ── Fetch live quotes ───────────────────────────────────────────────────
-    quotes = get_options_quotes(kite, expiry_instruments)
+    expiry_rows = rows[rows["expiry"] == nearest_expiry]
 
     # ── Build OI table by strike ────────────────────────────────────────────
     # oi_table[strike] = {"CE": oi, "PE": oi, "CE_ltp": ltp, "PE_ltp": ltp}
     oi_table: dict[float, dict] = defaultdict(lambda: {"CE": 0, "PE": 0, "CE_ltp": 0.0, "PE_ltp": 0.0})
 
-    for inst in expiry_instruments:
-        key = f"NFO:{inst['tradingsymbol']}"
-        if key not in quotes:
-            continue
-        q = quotes[key]
-        strike = inst["strike"]
-        opt_type = inst["instrument_type"]  # CE or PE
-        oi = q.get("oi", 0) or 0
-        ltp = q.get("last_price", 0) or 0
+    for row in expiry_rows.itertuples(index=False):
+        strike   = float(row.strike)
+        opt_type = row.option_type  # CE or PE
+        oi       = int(row.oi or 0)
+        ltp      = float(row.ltp or 0)
 
         if opt_type == "CE":
             oi_table[strike]["CE"] += oi
@@ -97,8 +91,9 @@ def get_fo_snapshot(kite: KiteConnect, underlying: str) -> dict | None:
     highest_oi_ce = top_ce[0]["strike"] if top_ce else None
     highest_oi_pe = top_pe[0]["strike"] if top_pe else None
 
-    # ── Average IV (rough proxy using nearest ATM options) ───────────────────
-    iv_avg = _estimate_avg_iv(kite, expiry_instruments, quotes)
+    # ── Average IV ───────────────────────────────────────────────────────────
+    # The bhavcopy does not carry IV; report skips this field when None.
+    iv_avg = None
 
     # ── OI heatmap — all strikes with CE+PE OI (for deep report) ───────────
     oi_heatmap = [
@@ -150,19 +145,6 @@ def _compute_max_pain(strikes: list[float], oi_table: dict) -> float:
             max_pain = expiry_price
 
     return max_pain
-
-
-def _estimate_avg_iv(
-    kite: KiteConnect,
-    instruments: list[dict],
-    quotes: dict,
-) -> float | None:
-    """
-    Rough IV estimate: average of IV from the 4 nearest ATM options (2 CE + 2 PE).
-    Kite does not provide IV directly — we return None and skip in report if unavailable.
-    This is a placeholder for when you add a Black-Scholes IV calculator.
-    """
-    return None
 
 
 def _pcr_label(pcr: float) -> str:

@@ -56,6 +56,12 @@ def get_fundamentals(ticker: str) -> dict:
     _parse_sector_pe(soup, result)
     _parse_peers_via_industry_page(soup, result, ticker)
     _parse_corporate_events(soup, result)
+    _parse_pl_trend(soup, result)
+    _parse_quarterly_results(soup, result)
+    _parse_cashflow(soup, result)
+    _parse_balance_sheet_trend(soup, result)
+    _parse_ratios_table(soup, result)
+    _parse_screener_pros_cons(soup, result)
 
     # Supplementary sources
     _fetch_yf_extras(ticker, result)
@@ -252,10 +258,17 @@ def _parse_peers_via_industry_page(soup: BeautifulSoup, result: dict, ticker: st
         logger.warning("Industry page fetch failed (%s): %s", industry_url, exc)
         return
 
-    # Headers are duplicated (table repeated in HTML) — only use first half
-    raw_hdrs = [th.get_text(strip=True).lower() for th in table.select("thead th")]
-    n = len(raw_hdrs) // 2 if len(raw_hdrs) > 5 else len(raw_hdrs)
-    headers = raw_hdrs[:n]
+    # Screener industry page: headers are in first tbody row (th or td), not thead
+    all_rows = table.find_all("tr")
+    if not all_rows:
+        return
+    header_row = all_rows[0]
+    raw_hdrs = [c.get_text(strip=True).lower() for c in header_row.find_all(["th", "td"])]
+    # Strip embedded units like "Rs.", "Cr.", "%" from header text
+    import re as _re
+    raw_hdrs = [_re.sub(r"rs\.?|cr\.?|%", "", h).strip() for h in raw_hdrs]
+    headers = raw_hdrs
+    data_rows = all_rows[1:]
 
     def _col(fragments):
         for i, h in enumerate(headers):
@@ -272,14 +285,14 @@ def _parse_peers_via_industry_page(soup: BeautifulSoup, result: dict, ticker: st
     ticker_upper = ticker.upper()
     peer_list = []
 
-    for row in table.select("tbody tr"):
-        cells = row.select("td")
-        if len(cells) < 2:
+    for row in data_rows:
+        cells = row.find_all(["td", "th"])
+        if len(cells) < 3:
             continue
         name = cells[1].get_text(strip=True)
-        if not name or name.lower() in ("median", ""):
+        if not name or name.lower() in ("median", "s.no.", "name", ""):
             continue
-        # Skip the stock itself (check name link href)
+        # Skip the stock itself
         name_link = cells[1].find("a")
         href = (name_link.get("href", "") if name_link else "").upper()
         if ticker_upper in href:
@@ -288,7 +301,7 @@ def _parse_peers_via_industry_page(soup: BeautifulSoup, result: dict, ticker: st
         def _get(col):
             if col is not None and col < len(cells):
                 v = cells[col].get_text(strip=True).replace(",", "")
-                return v if v else "—"
+                return v if v and v not in ("-", "") else "—"
             return "—"
 
         peer_list.append({
@@ -305,11 +318,244 @@ def _parse_peers_via_industry_page(soup: BeautifulSoup, result: dict, ticker: st
     if peer_list:
         result["peers"] = peer_list
         logger.info("Peers fetched for %s: %d peers", ticker, len(peer_list))
+        # Compute sector PE as median of peers with valid PE
+        if result.get("sector_pe") is None and col_pe is not None:
+            pe_vals = sorted([_to_float(p["pe"]) for p in peer_list if _to_float(p["pe"]) is not None])
+            if pe_vals:
+                mid = len(pe_vals) // 2
+                sector_pe = pe_vals[mid] if len(pe_vals) % 2 else round((pe_vals[mid-1] + pe_vals[mid]) / 2, 1)
+                result["sector_pe"] = str(sector_pe)
+
+
+def _parse_pl_trend(soup: BeautifulSoup, result: dict):
+    """Parse 5-year annual P&L: Sales, Operating Profit, Net Profit, EPS, OPM%, Interest, Depreciation, Dividend Payout, CAGRs."""
+    pl = soup.select_one("#profit-loss")
+    if not pl:
+        return
+
+    headers = [th.get_text(strip=True) for th in pl.select("thead th")]
+    years = headers[1:]
+
+    sales_row = op_row = opm_row = other_inc = interest_row = dep_row = profit_row = eps_row = div_payout = None
+    cagr_sales = cagr_profit = cagr_eps = {}
+
+    for row in pl.select("tr"):
+        cells = row.select("td")
+        if not cells:
+            continue
+        label = cells[0].get_text(strip=True)
+        label_l = label.lower()
+        vals_raw = [c.get_text(strip=True) for c in cells[1:]]
+        vals = [_to_float(v) for v in vals_raw]
+
+        if ("sales" in label_l or "revenue" in label_l) and "growth" not in label_l and sales_row is None:
+            sales_row = vals
+        elif "operating profit" in label_l and op_row is None:
+            op_row = vals
+        elif "opm" in label_l and opm_row is None:
+            opm_row = vals
+        elif "other income" in label_l and other_inc is None:
+            other_inc = vals
+        elif "interest" in label_l and interest_row is None:
+            interest_row = vals
+        elif "depreciation" in label_l and dep_row is None:
+            dep_row = vals
+        elif ("net profit" in label_l or label_l.startswith("pat")) and profit_row is None:
+            profit_row = vals
+        elif "eps" in label_l and eps_row is None:
+            eps_row = vals
+        elif "dividend payout" in label_l and div_payout is None:
+            div_payout = vals
+        # CAGR rows (label is e.g. "10 Years:", "5 Years:", "3 Years:", "TTM:")
+        elif re.search(r"\d+\s*years?:", label_l) or "ttm" in label_l:
+            # We'll skip these detailed CAGR rows — handled separately
+            pass
+
+    if years and sales_row:
+        n = min(len(years), len(sales_row), 5)
+        result["pl_trend"] = {
+            "years":        years[-n:],
+            "sales":        sales_row[-n:],
+            "op_profit":    op_row[-n:] if op_row else [None] * n,
+            "opm":          opm_row[-n:] if opm_row else [None] * n,
+            "profit":       profit_row[-n:] if profit_row else [None] * n,
+            "eps":          eps_row[-n:] if eps_row else [None] * n,
+            "interest":     interest_row[-n:] if interest_row else [None] * n,
+            "depreciation": dep_row[-n:] if dep_row else [None] * n,
+            "div_payout":   div_payout[-n:] if div_payout else [None] * n,
+        }
+        # Latest year interest coverage = Operating Profit / Interest
+        if op_row and interest_row:
+            op_last = op_row[-1]
+            int_last = interest_row[-1]
+            if op_last and int_last and int_last > 0:
+                result["interest_coverage"] = round(op_last / int_last, 1)
+        # Latest net margin
+        if sales_row[-1] and profit_row and profit_row[-1]:
+            result["net_margin"] = f"{round(profit_row[-1] / sales_row[-1] * 100, 1)}%"
+        # Latest OPM
+        if opm_row and opm_row[-1] is not None:
+            result["opm_latest"] = f"{opm_row[-1]:.0f}%"
+
+
+def _parse_ratios_table(soup: BeautifulSoup, result: dict):
+    """Parse efficiency ratios: Debtor Days, Working Capital Days, ROCE trend."""
+    ratios = soup.select_one("#ratios")
+    if not ratios:
+        return
+    for row in ratios.select("tr"):
+        cells = row.select("td")
+        if not cells:
+            continue
+        label = cells[0].get_text(strip=True).lower()
+        vals = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        last = next((v for v in reversed(vals) if v is not None), None)
+        if "debtor days" in label and last is not None:
+            result["debtor_days"] = last
+        elif "working capital days" in label and last is not None:
+            result["working_capital_days"] = last
+        elif "cash conversion" in label and last is not None:
+            result["cash_conversion_cycle"] = last
+
+
+def _parse_screener_pros_cons(soup: BeautifulSoup, result: dict):
+    """Parse Screener's machine-generated pros and cons from #analysis section."""
+    analysis = soup.find(id="analysis")
+    if not analysis:
+        return
+    text = analysis.get_text(" ", strip=True)
+    # Split on Pros/Cons markers
+    pros, cons = [], []
+    if "Pros" in text and "Cons" in text:
+        pros_text = text.split("Pros")[1].split("Cons")[0] if "Pros" in text else ""
+        cons_text = text.split("Cons")[1] if "Cons" in text else ""
+        # Each bullet is a sentence ending with period
+        for sent in re.split(r"(?<=[.!])\s+", pros_text.strip()):
+            s = sent.strip()
+            if len(s) > 20 and not s.startswith("*"):
+                pros.append(s)
+        for sent in re.split(r"(?<=[.!])\s+", cons_text.strip()):
+            s = sent.strip()
+            if len(s) > 20 and not s.startswith("*"):
+                cons.append(s)
+    if pros:
+        result["screener_pros"] = pros[:5]
+    if cons:
+        result["screener_cons"] = cons[:5]
+
+
+def _parse_quarterly_results(soup: BeautifulSoup, result: dict):
+    """Parse last 8 quarters of results: Sales, Net Profit, OPM%."""
+    qr = soup.select_one("#quarters")
+    if not qr:
+        return
+
+    headers = [th.get_text(strip=True) for th in qr.select("thead th")]
+    quarters = headers[1:]
+
+    sales_row = profit_row = opm_row = None
+    for row in qr.select("tr"):
+        cells = row.select("td")
+        if not cells:
+            continue
+        label = cells[0].get_text(strip=True).lower()
+        if ("sales" in label or "revenue" in label) and sales_row is None:
+            sales_row = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        elif ("net profit" in label or "pat" in label) and profit_row is None:
+            profit_row = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        elif "opm" in label and opm_row is None:
+            opm_row = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+
+    if quarters and sales_row:
+        n = min(len(quarters), len(sales_row), 8)
+        result["quarterly_results"] = {
+            "quarters": quarters[-n:],
+            "sales":    sales_row[-n:],
+            "profit":   profit_row[-n:] if profit_row else [None] * n,
+            "opm":      opm_row[-n:] if opm_row else [None] * n,
+        }
+
+
+def _parse_cashflow(soup: BeautifulSoup, result: dict):
+    """Parse cash flow statement: CFO, CFI, CFF for last 5 years."""
+    cf = soup.select_one("#cash-flow")
+    if not cf:
+        return
+
+    headers = [th.get_text(strip=True) for th in cf.select("thead th")]
+    years = headers[1:]
+
+    cfo = cfi = cff = None
+    for row in cf.select("tr"):
+        cells = row.select("td")
+        if not cells:
+            continue
+        label = cells[0].get_text(strip=True).lower()
+        if "operating" in label and cfo is None:
+            cfo = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        elif "investing" in label and cfi is None:
+            cfi = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        elif "financing" in label and cff is None:
+            cff = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+
+    if years and cfo:
+        n = min(len(years), len(cfo), 5)
+        result["cashflow"] = {
+            "years": years[-n:],
+            "cfo":   cfo[-n:],
+            "cfi":   cfi[-n:] if cfi else [None] * n,
+            "cff":   cff[-n:] if cff else [None] * n,
+        }
+
+
+def _parse_balance_sheet_trend(soup: BeautifulSoup, result: dict):
+    """Parse 5-year balance sheet trend: Total Assets, Borrowings, Net Worth."""
+    bs = soup.select_one("#balance-sheet")
+    if not bs:
+        return
+
+    headers = [th.get_text(strip=True) for th in bs.select("thead th")]
+    years = headers[1:]
+
+    assets = borrowings = networth = None
+    for row in bs.select("tr"):
+        cells = row.select("td")
+        if not cells:
+            continue
+        label = cells[0].get_text(strip=True).lower().replace("+", "").strip()
+        vals = [_to_float(c.get_text(strip=True)) for c in cells[1:]]
+        if "total assets" in label and assets is None:
+            assets = vals
+        elif "borrowings" in label and borrowings is None:
+            borrowings = vals
+        elif "equity capital" in label:
+            equity_cap = vals
+        elif "reserves" in label and networth is None:
+            # net worth = equity capital + reserves — compute if possible
+            try:
+                networth = [
+                    round((equity_cap[i] or 0) + (v or 0), 1)
+                    for i, v in enumerate(vals)
+                ]
+            except Exception:
+                pass
+
+    if years and (assets or borrowings):
+        n = min(len(years), 5)
+        if assets:
+            n = min(n, len(assets))
+        result["balance_sheet_trend"] = {
+            "years":      years[-n:],
+            "assets":     assets[-n:] if assets else [None] * n,
+            "borrowings": borrowings[-n:] if borrowings else [None] * n,
+            "networth":   networth[-n:] if networth else [None] * n,
+        }
 
 
 def _fetch_yf_extras(ticker: str, result: dict) -> None:
     """
-    Fetch 52-week high/low, company description, sector, and industry from yfinance.
+    Fetch 52-week high/low, company description, sector, industry,
+    P/B ratio, employees, and website from yfinance.
     Falls back silently on any error.
     """
     try:
@@ -320,8 +566,28 @@ def _fetch_yf_extras(ticker: str, result: dict) -> None:
         desc = info.get("longBusinessSummary", "")
         if desc:
             result["company_description"] = desc
-        result["yf_sector"]   = info.get("sector", "")
-        result["yf_industry"] = info.get("industryDisp") or info.get("industry", "")
+        result["yf_sector"]    = info.get("sector", "")
+        result["yf_industry"]  = info.get("industryDisp") or info.get("industry", "")
+        result["pb_ratio"]     = info.get("priceToBook")
+        ev_eb = info.get("enterpriseToEbitda")
+        # yfinance sometimes returns absurd values — cap at 200 as sanity check
+        result["ev_ebitda"]    = round(ev_eb, 1) if ev_eb and 0 < ev_eb < 200 else None
+        result["employees"]    = info.get("fullTimeEmployees")
+        result["website"]      = info.get("website", "")
+        result["hq_city"]      = info.get("city", "")
+        result["hq_country"]   = info.get("country", "")
+        result["founded"]      = info.get("founded")  # rarely populated
+        # Key management / officers
+        raw_officers = info.get("companyOfficers", [])
+        officers = []
+        for o in raw_officers[:8]:
+            name  = o.get("name", "").strip()
+            title = o.get("title", "").strip()
+            age   = o.get("age")
+            if name and title:
+                officers.append({"name": name, "title": title, "age": age})
+        if officers:
+            result["officers"] = officers
     except Exception as exc:
         logger.warning("yfinance extras failed for %s: %s", ticker, exc)
 
@@ -459,4 +725,25 @@ def _empty() -> dict:
         "yf_sector":                None,
         "yf_industry":              None,
         "corporate_events":         None,
+        # Extended fields for fundamental & kyc reports
+        "pl_trend":                 None,
+        "quarterly_results":        None,
+        "cashflow":                 None,
+        "balance_sheet_trend":      None,
+        "pb_ratio":                 None,
+        "ev_ebitda":                None,
+        "employees":                None,
+        "website":                  None,
+        "hq_city":                  None,
+        "hq_country":               None,
+        "founded":                  None,
+        "interest_coverage":        None,
+        "net_margin":               None,
+        "opm_latest":               None,
+        "debtor_days":              None,
+        "working_capital_days":     None,
+        "cash_conversion_cycle":    None,
+        "screener_pros":            None,
+        "screener_cons":            None,
+        "officers":                 [],
     }

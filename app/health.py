@@ -2,42 +2,45 @@
 Service health checks — evaluated before accepting payments.
 
 Checks:
-  1. Kite live ping  — kite.profile(), cached 5 min (fails naturally if token expired)
-  2. Analysis LLM    — quick invoke, cached 10 min
+  1. Market data   — daily_bars freshness (latest stored session is recent),
+                     cached 30 min. No token to expire; a stale table means the
+                     ingest cron hasn't run.
+  2. Analysis LLM  — quick invoke, cached 10 min
   3. Translation LLM — quick invoke, cached 10 min
-
-No date tracking needed — a stale Kite token causes kite.profile() to throw
-an auth error, which is caught here and surfaced as kite_ok=False.
 """
 
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 
 logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-_KITE_TTL = 300   # 5 minutes
-_LLM_TTL  = 600   # 10 minutes
+_DATA_TTL = 1800   # 30 minutes
+_LLM_TTL  = 600    # 10 minutes
+
+# How many calendar days the latest bar may lag before we call data stale.
+# Covers a normal weekend plus a holiday; a long festival break may briefly trip it.
+_MAX_BAR_AGE_DAYS = 5
 
 
 @dataclass
 class HealthStatus:
-    kite_ok:             bool = False
+    data_ok:             bool = False
     analysis_llm_ok:     bool = False
     translation_llm_ok:  bool = False
     checked_at:          datetime | None = None
 
     @property
     def ready(self) -> bool:
-        return self.kite_ok and self.analysis_llm_ok and self.translation_llm_ok
+        return self.data_ok and self.analysis_llm_ok and self.translation_llm_ok
 
     @property
     def reason(self) -> str:
-        if not self.kite_ok:
-            return "Market data unavailable — Kite token may need refreshing."
+        if not self.data_ok:
+            return "Market data unavailable — daily bhavcopy ingest may be stale."
         if not self.analysis_llm_ok:
             return "AI analysis service is unavailable."
         if not self.translation_llm_ok:
@@ -47,7 +50,7 @@ class HealthStatus:
     def to_dict(self) -> dict:
         return {
             "ready":               self.ready,
-            "kite_ok":             self.kite_ok,
+            "data_ok":             self.data_ok,
             "analysis_llm_ok":     self.analysis_llm_ok,
             "translation_llm_ok":  self.translation_llm_ok,
             "checked_at":          self.checked_at.isoformat() if self.checked_at else None,
@@ -59,8 +62,8 @@ class HealthStatus:
 
 @dataclass
 class _Cache:
-    kite_ok:             bool | None = None
-    kite_checked_at:     datetime | None = None
+    data_ok:             bool | None = None
+    data_checked_at:     datetime | None = None
     analysis_llm_ok:     bool | None = None
     translation_llm_ok:  bool | None = None
     llm_checked_at:      datetime | None = None
@@ -70,26 +73,29 @@ _cache = _Cache()
 _lock  = asyncio.Lock()
 
 
-def invalidate_kite_cache() -> None:
-    """Call after a token hot-reload so the next request re-pings immediately."""
-    _cache.kite_ok         = None
-    _cache.kite_checked_at = None
-
-
 def _age(ts: datetime | None) -> float:
     return float("inf") if ts is None else (datetime.now(IST) - ts).total_seconds()
 
 
 # ── Pings ─────────────────────────────────────────────────────────────────────
 
-async def _ping_kite() -> bool:
+async def _check_data() -> bool:
+    """True if daily_bars holds a session within the last _MAX_BAR_AGE_DAYS days."""
     try:
-        from app.data.kite import get_kite
-        kite = get_kite()
-        await asyncio.to_thread(kite.profile)
+        from app.db import ensure_db, get_session, latest_bar_date
+        await ensure_db()
+        async with get_session() as session:
+            latest = await latest_bar_date(session)
+        if latest is None:
+            logger.warning("Health: daily_bars is empty — run backfill_bhavcopy.py")
+            return False
+        age = (date.today() - latest).days
+        if age > _MAX_BAR_AGE_DAYS:
+            logger.warning("Health: latest bar %s is %d days old", latest, age)
+            return False
         return True
     except Exception as exc:
-        logger.warning("Kite ping failed: %s", exc)
+        logger.warning("Data freshness check failed: %s", exc)
         return False
 
 
@@ -112,9 +118,9 @@ async def get_service_status(force: bool = False) -> HealthStatus:
     async with _lock:
         now = datetime.now(IST)
 
-        if force or _age(_cache.kite_checked_at) > _KITE_TTL:
-            _cache.kite_ok         = await _ping_kite()
-            _cache.kite_checked_at = now
+        if force or _age(_cache.data_checked_at) > _DATA_TTL:
+            _cache.data_ok         = await _check_data()
+            _cache.data_checked_at = now
 
         if force or _age(_cache.llm_checked_at) > _LLM_TTL:
             from app.config import settings
@@ -127,7 +133,7 @@ async def get_service_status(force: bool = False) -> HealthStatus:
             _cache.llm_checked_at     = now
 
     return HealthStatus(
-        kite_ok            = _cache.kite_ok            or False,
+        data_ok            = _cache.data_ok            or False,
         analysis_llm_ok    = _cache.analysis_llm_ok    or False,
         translation_llm_ok = _cache.translation_llm_ok or False,
         checked_at         = datetime.now(IST),

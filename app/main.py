@@ -25,18 +25,32 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
 
 _bot_application = None
+_scheduler_task = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _bot_application
+    global _bot_application, _scheduler_task
     init_db(settings.database_url)
     await create_tables()
 
     _bot_application = await _start_bot()
+
+    # Daily bhavcopy ingest runs in-process (one Railway service, no separate cron).
+    if settings.enable_scheduler:
+        from app.scheduler import scheduler_loop
+        _scheduler_task = asyncio.create_task(scheduler_loop(settings.scheduler_hour_ist))
+        logger.info("In-process ingest scheduler started (%02d:00 IST daily).", settings.scheduler_hour_ist)
+
     logger.info("Market Dak API + bot started.")
     yield
 
+    if _scheduler_task:
+        _scheduler_task.cancel()
+        try:
+            await _scheduler_task
+        except asyncio.CancelledError:
+            pass
     if _bot_application:
         await _stop_bot(_bot_application)
     logger.info("Market Dak API shutting down.")
@@ -94,9 +108,11 @@ async def health(force: bool = False):
 
 _SAMPLES_DIR = Path(__file__).parent / "samples"
 
+_VALID_SAMPLE_TIERS = ("full", "deep", "fundamental", "kyc")
+
 @app.get("/sample/{tier}", response_class=HTMLResponse)
 async def sample_report(tier: str):
-    if tier not in ("full", "deep"):
+    if tier not in _VALID_SAMPLE_TIERS:
         raise HTTPException(status_code=404, detail="Unknown tier")
     path = _SAMPLES_DIR / f"{tier}.html"
     if not path.exists():
@@ -106,7 +122,7 @@ async def sample_report(tier: str):
 
 @app.get("/sample/{tier}/{language}", response_class=HTMLResponse)
 async def sample_report_lang(tier: str, language: str):
-    if tier not in ("full", "deep"):
+    if tier not in _VALID_SAMPLE_TIERS:
         raise HTTPException(status_code=404, detail="Unknown tier")
     path = _SAMPLES_DIR / f"{tier}_{language}.html"
     if not path.exists():
@@ -181,56 +197,6 @@ async def _deliver_report(razorpay_order_id: str, razorpay_payment_id: str, tele
             await mark_order_failed(session, order.id)
             refunded = await _issue_refund(order.razorpay_payment_id, order.amount_paise, order.ticker)
             await _notify_failure(telegram_id, order.ticker, refunded)
-
-
-# ── Kite Auth Callback (one-time, during setup) ───────────────────────────────
-
-@app.get("/kite/callback")
-async def kite_callback(request_token: str):
-    """Exchange Kite request_token for access_token (visit in browser after Kite login)."""
-    from kiteconnect import KiteConnect
-    kite = KiteConnect(api_key=settings.kite_api_key)
-    try:
-        data = kite.generate_session(request_token, api_secret=settings.kite_api_secret)
-        access_token = data["access_token"]
-        return HTMLResponse(
-            f"<h2>Kite Auth Successful</h2>"
-            f"<p>Access token: <code>{access_token}</code></p>"
-            f"<p>Update <code>KITE_ACCESS_TOKEN</code> in Railway → Variables, then redeploy.</p>"
-            f"<p>Token expires at midnight IST — refresh daily.</p>"
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-# ── Kite token hot-reload (daily maintenance without full redeploy) ───────────
-
-@app.post("/admin/kite-token")
-async def update_kite_token(request: Request):
-    """
-    Update the in-memory Kite access token without redeploying.
-
-    POST with header  X-Admin-Secret: <your RAZORPAY_KEY_SECRET>
-    Body JSON:        {"access_token": "new_token_here"}
-
-    Use refresh_kite_token.py --push to call this automatically.
-    """
-    secret = request.headers.get("X-Admin-Secret", "")
-    if not hmac.compare_digest(secret, settings.razorpay_key_secret):
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    body = await request.json()
-    new_token = body.get("access_token", "").strip()
-    if not new_token:
-        raise HTTPException(status_code=400, detail="access_token required")
-
-    from app.data.kite import set_access_token
-    from app.health import invalidate_kite_cache
-
-    set_access_token(new_token)
-    invalidate_kite_cache()
-    logger.info("Kite access token updated via admin endpoint")
-    return {"status": "ok"}
 
 
 # ── Internal helpers ─────────────────────────────────────────────────────────

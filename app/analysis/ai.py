@@ -54,6 +54,38 @@ _TIER_CFG = {
         ),
         "max_tokens": 1500,
     },
+    "fundamental": {
+        "summary_inst": (
+            "Write 8-10 sentences as a pure fundamental analysis verdict for a long-term investor: "
+            "(1) valuation verdict — is the stock cheap, fair, or expensive using P/E vs sector P/E and P/B, "
+            "(2) business quality — ROE and ROCE with 15% benchmark comparison and what it means, "
+            "(3) revenue and profit growth trend — quote multi-year numbers if available, "
+            "(4) balance sheet strength — D/E ratio, borrowing trend, net worth growth, "
+            "(5) cash flow quality — is operating cash flow in line with reported profits, "
+            "(6) earnings quality — EPS trend and consistency, "
+            "(7) dividend track record and what it signals about management confidence, "
+            "(8) promoter holding trend — rising or falling, pledging concerns if any, "
+            "(9) biggest risk to the fundamental thesis — debt, slowing growth, or margin pressure, "
+            "(10) final verdict: UNDERVALUED / FAIRLY VALUED / OVERVALUED based solely on fundamentals. "
+            "Be precise — quote every ratio you can. No price predictions."
+        ),
+        "max_tokens": 1200,
+    },
+    "kyc": {
+        "summary_inst": (
+            "Write 6-8 sentences explaining this company in plain language for someone who just heard the name: "
+            "(1) what the company does in one sentence — the core business, "
+            "(2) how it makes money — key revenue streams or segments, "
+            "(3) who its customers are — retail, B2B, government, export, "
+            "(4) what makes this company different from competitors — moat or key advantage, "
+            "(5) the biggest risk to this business — regulatory, competition, raw material, debt, "
+            "(6) a quick financial health check — profitable, debt level, growing or shrinking, "
+            "(7) who controls the company — promoter/family/government/MNC and their track record, "
+            "(8) one sentence on why an investor would or would not be interested in this business. "
+            "Write as if explaining to someone with no stock market knowledge. No jargon."
+        ),
+        "max_tokens": 900,
+    },
 }
 
 _json_parser = JsonOutputParser()

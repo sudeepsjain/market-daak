@@ -2,13 +2,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    kite_api_key: str
-    kite_api_secret: str
-    kite_access_token: str
-
     telegram_bot_token: str
     anthropic_api_key: str
     gemini_api_key: str
+
 
     # LLM model selection — change these to swap providers without touching code.
     # See app/llm.py for all valid aliases.
@@ -22,8 +19,13 @@ class Settings(BaseSettings):
     webhook_base_url: str = ""
     database_url: str = "sqlite+aiosqlite:///./stockbot.db"
 
+    # In-process daily bhavcopy ingest (one Railway service, no separate cron).
+    enable_scheduler: bool = True
+    scheduler_hour_ist: int = 20   # run after NSE publishes the day's bhavcopy
+
     class Config:
         env_file = ".env"
+        extra = "ignore"
 
 
 settings = Settings()
@@ -31,13 +33,17 @@ settings = Settings()
 # ── Tier definitions ──────────────────────────────────────────────────────────
 
 TIER_PRICES: dict[str, int] = {
-    "full":  4900,   # ₹49
-    "deep":  9900,   # ₹99
+    "full":        4900,   # ₹49
+    "deep":        9900,   # ₹99
+    "fundamental": 7900,   # ₹79
+    "kyc":         4900,   # ₹49
 }
 
 TIER_LABELS: dict[str, str] = {
-    "full":  "₹49",
-    "deep":  "₹99",
+    "full":        "₹49",
+    "deep":        "₹99",
+    "fundamental": "₹79",
+    "kyc":         "₹49",
 }
 
 VALID_TIERS: frozenset[str] = frozenset(TIER_PRICES)
