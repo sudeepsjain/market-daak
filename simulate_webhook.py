@@ -5,8 +5,8 @@ Use this to test the full delivery pipeline (PDF generation → Telegram deliver
 WITHOUT a real payment. Run it after `python dev.py` is running.
 
 Usage:
-    python simulate_webhook.py RELIANCE basic <your_telegram_id>
-    python simulate_webhook.py TCS full 123456789
+    python simulate_webhook.py RELIANCE full <your_telegram_id>
+    python simulate_webhook.py TCS deep 123456789
 
 Your Telegram ID: send /start to @userinfobot on Telegram to find it.
 
@@ -42,7 +42,7 @@ def _sign(payload_bytes: bytes, secret: str) -> str:
 
 async def main():
     ticker = sys.argv[1].upper() if len(sys.argv) > 1 else "RELIANCE"
-    tier = sys.argv[2].lower() if len(sys.argv) > 2 else "basic"
+    tier = sys.argv[2].lower() if len(sys.argv) > 2 else "full"
     telegram_id = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 
     if not telegram_id:
@@ -54,7 +54,7 @@ async def main():
     fake_order_id = f"order_SIMTEST{datetime.now().strftime('%H%M%S')}"
     fake_payment_id = f"pay_SIMTEST{datetime.now().strftime('%H%M%S')}"
 
-    amount_paise = TIER_PRICES.get(tier, 2900)
+    amount_paise = TIER_PRICES[tier]
 
     # Insert a pending order into the DB so the webhook handler finds it
     init_db(settings.database_url)

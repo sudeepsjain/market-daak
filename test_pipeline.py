@@ -5,7 +5,7 @@ Usage:
     python test_pipeline.py RELIANCE
     python test_pipeline.py TCS full
     python test_pipeline.py HAL deep hindi
-    python test_pipeline.py INFY basic tamil
+    python test_pipeline.py INFY kyc tamil
 """
 
 import asyncio
@@ -21,7 +21,7 @@ from app.report import generate_report
 
 async def main():
     ticker   = sys.argv[1].upper() if len(sys.argv) > 1 else "RELIANCE"
-    tier     = sys.argv[2].lower() if len(sys.argv) > 2 else "basic"
+    tier     = sys.argv[2].lower() if len(sys.argv) > 2 else "full"
     language = sys.argv[3].lower() if len(sys.argv) > 3 else "english"
 
     print(f"Generating {tier}/{language} report for {ticker}...")

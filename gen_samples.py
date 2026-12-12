@@ -23,7 +23,7 @@ from pathlib import Path
 from app.config import COMPANY_NAMES, SUPPORTED_LANGUAGES
 from app.data.fo import get_fo_snapshot
 from app.data.fundamentals import get_fundamentals
-from app.data.kite import get_kite, get_ohlc_history, get_quote
+from app.data.market import get_ohlc_history, get_quote
 from app.data.news import fetch_news
 from app.analysis.ai import generate_summary
 from app.analysis.technicals import compute_technicals
@@ -38,20 +38,19 @@ ALL_LANGS   = ["english"] + list(SUPPORTED_LANGUAGES.keys())
 
 async def main():
     SAMPLES_DIR.mkdir(exist_ok=True)
-    kite         = get_kite()
     company_name = COMPANY_NAMES.get(TICKER, TICKER)
 
     print(f"Fetching market data for {TICKER} ({company_name})…")
 
     quote, ohlc, fundamentals, news = await asyncio.gather(
-        asyncio.to_thread(get_quote, kite, TICKER),
-        asyncio.to_thread(get_ohlc_history, kite, TICKER, 250),
+        get_quote(TICKER),
+        get_ohlc_history(TICKER, 250),
         asyncio.to_thread(get_fundamentals, TICKER),
         asyncio.to_thread(fetch_news, company_name, TICKER),
     )
 
     try:
-        fo = await asyncio.to_thread(get_fo_snapshot, kite, TICKER)
+        fo = await asyncio.to_thread(get_fo_snapshot, TICKER)
     except Exception as exc:
         print(f"  ⚠ F&O fetch failed ({exc}) — continuing without F&O data")
         fo = None
