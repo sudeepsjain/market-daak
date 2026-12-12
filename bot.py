@@ -30,12 +30,13 @@ from telegram.ext import (
     filters,
 )
 
-from app.config import settings, SUPPORTED_LANGUAGES, TIER_LABELS, TIER_PRICES
+from app.config import settings, SUPPORTED_LANGUAGES, TIER_LABELS, TIER_PRICES, VALID_TIERS
 from app.db import (
     create_tables,
     create_order,
     expire_order,
     get_pending_order,
+    get_recent_bars,
     get_session,
     init_db,
     upsert_user,
@@ -48,7 +49,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-VALID_TIERS    = {"full", "deep"}
 VALID_LANGUAGES = set(SUPPORTED_LANGUAGES.keys())
 
 # Markdown V2 requires escaping these characters
@@ -72,15 +72,18 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     name = _esc(user.first_name or "there")
     text = (
         f"👋 Welcome to *Market Dak*, {name}\\!\n\n"
-        "Get instant NSE stock reports with live data, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
+        "Get instant NSE stock reports with end\\-of\\-day prices, technicals, fundamentals, F&O snapshots, and AI analysis\\.\n\n"
         "*Reports:*\n"
         "  📊 Full ₹49 — Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI Summary\n"
-        "  🔬 Deep ₹99 — \\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF Calculator\n\n"
+        "  🔬 Deep ₹99 — \\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF Calculator\n"
+        "  📈 Fundamental ₹79 — 5yr P&L \\+ Cashflow \\+ Ratios \\+ Peers \\+ AI Verdict\n"
+        "  🏢 Know Your Co\\. ₹49 — Business profile \\+ Management \\+ Risks\n\n"
         "*Commands:*\n"
         "  `/report RELIANCE` — full report \\(English\\)\n"
         "  `/report RELIANCE hindi` — full report in Hindi\n"
-        "  `/report RELIANCE deep` — deep report in English\n"
-        "  `/report RELIANCE deep tamil` — deep report in Tamil\n"
+        "  `/report RELIANCE deep` — deep report\n"
+        "  `/report RELIANCE fundamental` — fundamental analysis\n"
+        "  `/report RELIANCE kyc` — know your company\n"
         "  `/cancel` — cancel a pending unpaid order\n\n"
         "*Languages:* hindi, tamil, telugu, kannada, malayalam,\n"
         "marathi, gujarati, bengali, punjabi, odia\n\n"
@@ -97,14 +100,17 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "2\\. Pay via the UPI link — report arrives automatically\n\n"
         "*Tiers:*\n"
         "  `full` — ₹49 \\(Technicals \\+ Fundamentals \\+ F&O \\+ News \\+ AI\\)\n"
-        "  `deep` — ₹99 \\(\\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF\\)\n\n"
+        "  `deep` — ₹99 \\(\\+ Chart \\+ Sector Peers \\+ Shareholding \\+ DCF\\)\n"
+        "  `fundamental` — ₹79 \\(5yr P&L \\+ Cashflow \\+ Ratios \\+ Peers \\+ AI Verdict\\)\n"
+        "  `kyc` — ₹49 \\(Business profile \\+ Management \\+ Key Risks\\)\n\n"
         f"*Languages \\(optional\\):* {lang_list}\n\n"
         "*Examples:*\n"
         "  `/report TCS` — full, English\n"
         "  `/report INFY hindi` — full, Hindi\n"
         "  `/report HAL deep` — deep, English\n"
-        "  `/report RELIANCE deep tamil` — deep, Tamil\n\n"
-        "⚠️ _Data from NSE via Kite Connect\\. Not SEBI registered advice\\._"
+        "  `/report RELIANCE fundamental` — fundamental analysis\n"
+        "  `/report TCS kyc hindi` — know your company in Hindi\n\n"
+        "⚠️ _Data from NSE end\\-of\\-day bhavcopy\\. Not SEBI registered advice\\._"
     )
     await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN_V2)
 
@@ -134,7 +140,7 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
             language = tier_arg
         else:
             await update.message.reply_text(
-                f"Unknown tier or language `{_esc(tier_arg)}`\\. Tiers: `full`, `deep`",
+                f"Unknown tier or language `{_esc(tier_arg)}`\\. Tiers: `full`, `deep`, `fundamental`, `kyc`",
                 parse_mode=ParseMode.MARKDOWN_V2,
             )
             return
@@ -169,13 +175,9 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from app.health import get_service_status
     health = await get_service_status()
     if not health.ready:
-        reason = _esc(health.reason)
-        token_date = _esc(health.kite_token_date or "unknown")
         await msg.edit_text(
             "🔧 *Services not active yet*\n\n"
-            f"_{reason}_\n\n"
-            "Our market data connection requires a daily refresh\\. "
-            "Reports will be available once the system is ready\\. "
+            f"_{_esc(health.reason)}_\n\n"
             "Please try again after *9:15 AM IST*\\.",
             parse_mode=ParseMode.MARKDOWN_V2,
         )
@@ -188,6 +190,15 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     async with get_session() as session:
         await upsert_user(session, user.id, user.username, user.first_name)
+
+        # ── Ticker check — never take payment for a report we can't build ─
+        if not await get_recent_bars(session, ticker, limit=1):
+            await msg.edit_text(
+                f"❌ No NSE price data found for `{_esc(ticker)}`\\. "
+                "Please check the symbol\\. Examples: `RELIANCE`, `TCS`, `INFY`",
+                parse_mode=ParseMode.MARKDOWN_V2,
+            )
+            return
 
         # ── Duplicate order check ─────────────────────────────────────────
         existing = await get_pending_order(session, user.id, ticker, tier)
@@ -215,7 +226,8 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         try:
-            payment_data = create_payment_link(
+            payment_data = await asyncio.to_thread(
+                create_payment_link,
                 ticker=ticker,
                 tier=tier,
                 amount_paise=amount_paise,
@@ -249,7 +261,6 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     ]])
 
-    from app.config import SUPPORTED_LANGUAGES
     lang_display = SUPPORTED_LANGUAGES.get(language, "").capitalize()
     lang_line    = f"\n🌐 Language: *{_esc(lang_display)}*" if lang_display else ""
 

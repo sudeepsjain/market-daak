@@ -15,9 +15,11 @@ from typing import TypedDict
 from langgraph.graph import StateGraph, END
 
 from app.config import COMPANY_NAMES, SUPPORTED_LANGUAGES
+from app.data.annual_report import get_annual_report_data
+from app.data.company import get_company_profile
 from app.data.fo import get_fo_snapshot
 from app.data.fundamentals import get_fundamentals
-from app.data.kite import get_kite, get_ohlc_history, get_quote
+from app.data.market import get_ohlc_history, get_quote
 from app.data.news import fetch_news
 import app.analysis.ai as _ai_mod
 import app.analysis.translate as _tr_mod
@@ -43,6 +45,8 @@ class ReportState(TypedDict, total=False):
     fundamentals: dict | None
     news: dict
     fo: dict | None
+    company_profile: dict | None
+    annual_report: dict | None
     # Populated by compute_technicals node
     technicals: dict
     # Populated by ai_analysis node
@@ -56,14 +60,15 @@ class ReportState(TypedDict, total=False):
 async def _fetch_data(state: ReportState) -> dict:
     ticker = state["ticker"]
     tier   = state["tier"]
-    kite   = get_kite()
     company_name = COMPANY_NAMES.get(ticker, ticker)
 
     async def _quote():
-        return await asyncio.to_thread(get_quote, kite, ticker)
+        return await get_quote(ticker)
 
     async def _ohlc():
-        return await asyncio.to_thread(get_ohlc_history, kite, ticker, 250)
+        if tier in ("fundamental", "kyc"):
+            return []
+        return await get_ohlc_history(ticker, 250)
 
     async def _fundamentals():
         return await asyncio.to_thread(get_fundamentals, ticker)
@@ -75,26 +80,54 @@ async def _fetch_data(state: ReportState) -> dict:
         if tier not in ("full", "deep"):
             return None
         try:
-            return await asyncio.to_thread(get_fo_snapshot, kite, ticker)
+            return await asyncio.to_thread(get_fo_snapshot, ticker)
         except Exception as exc:
             logger.warning("F&O snapshot failed for %s: %s", ticker, exc)
             return None
 
-    quote, ohlc, fundamentals, news, fo = await asyncio.gather(
-        _quote(), _ohlc(), _fundamentals(), _news(), _fo()
+    async def _company_profile():
+        if tier != "kyc":
+            return None
+        try:
+            return await asyncio.to_thread(get_company_profile, ticker, company_name)
+        except Exception as exc:
+            logger.warning("Company profile fetch failed for %s: %s", ticker, exc)
+            return {}
+
+    async def _annual_report():
+        if tier not in ("fundamental", "kyc"):
+            return None
+        try:
+            return await asyncio.to_thread(get_annual_report_data, ticker)
+        except Exception as exc:
+            logger.warning("Annual report fetch failed for %s: %s", ticker, exc)
+            return {}
+
+    quote, ohlc, fundamentals, news, fo, company_profile, annual_report = await asyncio.gather(
+        _quote(), _ohlc(), _fundamentals(), _news(), _fo(), _company_profile(), _annual_report()
     )
 
     return {
-        "company_name": company_name,
-        "quote":        quote,
-        "ohlc":         ohlc,
-        "fundamentals": fundamentals,
-        "news":         news,
-        "fo":           fo,
+        "company_name":    company_name,
+        "quote":           quote,
+        "ohlc":            ohlc,
+        "fundamentals":    fundamentals,
+        "news":            news,
+        "fo":              fo,
+        "company_profile": company_profile,
+        "annual_report":   annual_report,
     }
 
 
 async def _compute_technicals(state: ReportState) -> dict:
+    if state["tier"] in ("fundamental", "kyc"):
+        # No candlestick data needed — return minimal technicals
+        fundamentals = state.get("fundamentals") or {}
+        quote = dict(state["quote"])
+        quote["week_high_52"] = fundamentals.get("week_52_high")
+        quote["week_low_52"]  = fundamentals.get("week_52_low")
+        return {"technicals": {}, "quote": quote}
+
     technicals = await asyncio.to_thread(compute_technicals, state["ohlc"])
 
     quote = dict(state["quote"])
@@ -144,6 +177,8 @@ async def _build_html(state: ReportState) -> dict:
         fo=state.get("fo"),
         ohlc=state["ohlc"] if state["tier"] == "deep" else None,
         language=state["language"],
+        company_profile=state.get("company_profile"),
+        annual_report=state.get("annual_report"),
     )
     return {"html_bytes": html_bytes}
 

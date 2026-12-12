@@ -27,6 +27,20 @@ async def create_tables() -> None:
     logger.info("Database tables created/verified.")
 
 
+async def ensure_db() -> None:
+    """
+    Initialise the engine + tables from settings if not already done.
+
+    Report-time code and standalone scripts (backfill/ingest) may run before
+    the FastAPI lifespan has set up the DB — this makes those paths self-sufficient.
+    Idempotent: the engine is built at most once.
+    """
+    if _session_factory is None:
+        from app.config import settings
+        init_db(settings.database_url)
+        await create_tables()
+
+
 @asynccontextmanager
 async def get_session() -> AsyncSession:
     """Async context manager that yields a database session."""

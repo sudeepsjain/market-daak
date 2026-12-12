@@ -6,7 +6,7 @@ Environment & dependency checker — run before starting for the first time.
 Checks:
   1. All required .env keys are set (and not placeholder values)
   2. Python packages are importable
-  3. Kite access token is valid (live API call)
+  3. NSE bhavcopy is reachable / daily_bars is seeded
   4. Telegram bot token is valid
   5. Razorpay credentials are valid
   6. Anthropic API key is valid
@@ -43,11 +43,9 @@ def check(label: str, ok: bool, detail: str = "", fatal: bool = True):
 print("\n[ 1/6 ] Environment variables")
 
 REQUIRED = {
-    "KITE_API_KEY": "Get from https://developers.kite.trade/",
-    "KITE_API_SECRET": "Get from https://developers.kite.trade/",
-    "KITE_ACCESS_TOKEN": "Run: python kite_auth.py",
     "TELEGRAM_BOT_TOKEN": "Create a bot via @BotFather on Telegram",
     "ANTHROPIC_API_KEY": "Get from https://console.anthropic.com/",
+    "GEMINI_API_KEY": "Get from https://aistudio.google.com/apikey",
     "RAZORPAY_KEY_ID": "Get from Razorpay Dashboard → Settings → API Keys",
     "RAZORPAY_KEY_SECRET": "Get from Razorpay Dashboard → Settings → API Keys",
     "WEBHOOK_BASE_URL": "Your public HTTPS URL (ngrok for local dev)",
@@ -67,13 +65,10 @@ for key, hint in REQUIRED.items():
 print("\n[ 2/6 ] Python packages")
 
 PACKAGES = [
-    ("kiteconnect", "pip install kiteconnect==5.0.1"),
     ("telegram", "pip install python-telegram-bot==20.7"),
     ("fastapi", "pip install fastapi==0.111.0"),
     ("uvicorn", "pip install uvicorn[standard]"),
     ("pandas", "pip install pandas"),
-    ("pandas_ta", "pip install pandas-ta"),
-    ("reportlab", "pip install reportlab"),
     ("anthropic", "pip install anthropic"),
     ("razorpay", "pip install razorpay"),
     ("httpx", "pip install httpx"),
@@ -91,19 +86,35 @@ for pkg, install_hint in PACKAGES:
     except ImportError:
         check(pkg, False, install_hint)
 
-# ── 3. Kite token ─────────────────────────────────────────────────────────────
+# ── 3. Market data (NSE bhavcopy) ─────────────────────────────────────────────
 
-print("\n[ 3/6 ] Kite Connect — live quote test")
+print("\n[ 3/6 ] NSE bhavcopy — history seed")
 
 try:
-    from kiteconnect import KiteConnect
-    kite = KiteConnect(api_key=os.getenv("KITE_API_KEY", ""))
-    kite.set_access_token(os.getenv("KITE_ACCESS_TOKEN", ""))
-    profile = kite.profile()
-    check(f"Kite auth OK — logged in as {profile['user_name']}", True)
+    import asyncio
+    from app.db import ensure_db, get_session, latest_bar_date
+
+    async def _check():
+        await ensure_db()
+        async with get_session() as session:
+            return await latest_bar_date(session)
+
+    latest = asyncio.run(_check())
+    if latest is not None:
+        check(f"daily_bars seeded — latest session {latest}", True)
+    else:
+        # Table is empty — verify we can at least reach the archive.
+        from app.data.bhavcopy import latest_equity_bhavcopy
+        res = latest_equity_bhavcopy()
+        check(
+            "NSE bhavcopy reachable (daily_bars empty)",
+            res is not None,
+            "Run: python backfill_bhavcopy.py  to seed price history",
+            fatal=False,
+        )
 except Exception as exc:
-    check("Kite access token", False,
-          f"{exc}\nRun: python kite_auth.py  (tokens expire at midnight IST daily)")
+    check("Market data (bhavcopy)", False,
+          f"{exc}\nRun: python backfill_bhavcopy.py")
 
 # ── 4. Telegram bot ───────────────────────────────────────────────────────────
 

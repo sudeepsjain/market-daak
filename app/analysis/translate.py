@@ -8,10 +8,13 @@ Only narrative text is translated — numbers, tickers, and financial terms
 
 import json
 import logging
+import time
 
 from langchain_core.messages import HumanMessage
 
 from app.llm import get_llm
+
+_MAX_RETRIES = 3
 
 logger = logging.getLogger(__name__)
 
@@ -143,19 +146,40 @@ def get_usage_summary() -> dict:
 # ── Core LLM call ──────────────────────────────────────────────────────────────
 
 def _llm_call(prompt: str) -> str:
-    """Invoke the translation LLM and return the text response."""
+    """Invoke the translation LLM and return the text response. Retries up to _MAX_RETRIES times on failure."""
     from app.config import settings
     llm = get_llm(settings.translation_model)
-    response = llm.invoke([HumanMessage(content=prompt)])
-    text = response.content if hasattr(response, "content") else str(response)
 
-    if hasattr(response, "usage_metadata") and response.usage_metadata:
-        meta = response.usage_metadata
-        _usage["input_tokens"]  += meta.get("input_tokens", 0)
-        _usage["output_tokens"] += meta.get("output_tokens", 0)
-        _usage["calls"] += 1
+    last_exc: Exception | None = None
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            response = llm.invoke([HumanMessage(content=prompt)])
+            text = response.content if hasattr(response, "content") else str(response)
 
-    return text.strip()
+            if hasattr(response, "usage_metadata") and response.usage_metadata:
+                meta = response.usage_metadata
+                _usage["input_tokens"]  += meta.get("input_tokens", 0)
+                _usage["output_tokens"] += meta.get("output_tokens", 0)
+                _usage["calls"] += 1
+
+            return text.strip()
+
+        except Exception as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                _usage["retry_count"] += 1
+                logger.warning(
+                    "Translation LLM call failed (attempt %d/%d): %s — retrying",
+                    attempt + 1, _MAX_RETRIES + 1, exc,
+                )
+                time.sleep(2 ** attempt)  # 1s, 2s, 4s
+            else:
+                logger.error(
+                    "Translation LLM call failed after %d retries: %s",
+                    _MAX_RETRIES, exc,
+                )
+
+    raise last_exc
 
 
 # ── JSON helpers ───────────────────────────────────────────────────────────────

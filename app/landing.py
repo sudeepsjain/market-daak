@@ -229,8 +229,8 @@ def _build_multilingual_hero(t: dict) -> str:
         f'<h1>{t["h1a"]}<br><span>{t["h1b"]}</span></h1>'
         f'<p class="hero-sub">{t["sub"]}</p>'
         f'<div class="cta-row">'
-        f'<a class="btn btn-primary" href="https://t.me/MarketDaakBot" target="_blank">&#9992; {t["cta"]}</a>'
-        f'<a class="btn btn-secondary" href="#pricing">₹49 / ₹99 &#8595;</a>'
+        f'<a class="btn btn-primary" href="https://t.me/MarketDakBot" target="_blank">&#9992; {t["cta"]}</a>'
+        f'<a class="btn btn-secondary" href="#pricing">₹49 – ₹99 &#8595;</a>'
         f'</div>'
         f'<div class="hero-note">{t["note"]}</div>'
         f'<div class="hero-learn">{t["learn"]}</div>'
@@ -242,17 +242,27 @@ def _build_glossary() -> str:
     for term in _GLOSSARY:
         cats.setdefault(term["cat"], []).append(term)
 
-    cards_html = ""
-    for cat, terms in cats.items():
-        color = terms[0]["cat_color"]
-        cards_html += (
-            f'<div class="gloss-cat-label" style="color:{color}">'
-            f'<span class="gloss-cat-dot" style="background:{color}"></span>{cat}'
-            f'</div>'
+    tab_ids   = [cat.lower().replace(" ", "-").replace("&", "") for cat in cats]
+    first     = True
+
+    tabs_html = ""
+    for (cat, terms), tid in zip(cats.items(), tab_ids):
+        active = " active" if first else ""
+        tabs_html += (
+            f'<button class="gloss-tab{active}" '
+            f'onclick="glossTab(\'{tid}\')" id="gtab-{tid}">{cat}</button>'
         )
+        first = False
+
+    panels_html = ""
+    first = True
+    for (cat, terms), tid in zip(cats.items(), tab_ids):
+        active = " active" if first else ""
+        color = terms[0]["cat_color"]
+        cards = ""
         for t in terms:
             k = t["key"]
-            cards_html += (
+            cards += (
                 f'<div class="gloss-card">'
                 f'<div class="gloss-header">'
                 f'<span class="gloss-abbr" style="background:{color}15;color:{color};border-color:{color}40">{t["abbr"]}</span>'
@@ -262,23 +272,34 @@ def _build_glossary() -> str:
                 f'<div class="gloss-watch" data-i18n="g_{k}_w">&#128270; <strong>What to watch:</strong> {t["watch"]}</div>'
                 f'</div>'
             )
-    return cards_html
+        panels_html += f'<div class="gloss-panel{active}" id="gpanel-{tid}">{cards}</div>'
+        first = False
+
+    js = """<script>
+function glossTab(id){
+  document.querySelectorAll('.gloss-tab').forEach(function(b){b.classList.remove('active')});
+  document.querySelectorAll('.gloss-panel').forEach(function(p){p.classList.remove('active')});
+  document.getElementById('gtab-'+id).classList.add('active');
+  document.getElementById('gpanel-'+id).classList.add('active');
+}
+</script>"""
+
+    return (
+        f'<div class="gloss-tabs">{tabs_html}</div>'
+        f'{panels_html}'
+        f'{js}'
+    )
 
 
 def landing_page_html() -> str:
     from app.report.helpers import image_base64
 
     icon_b64 = image_base64("Logo.png")
-    text_b64 = image_base64("text-logo.png")
-
     logo_icon = (
         f'<img src="data:image/png;base64,{icon_b64}" alt="MD" style="height:32px;width:auto">'
         if icon_b64 else '<strong style="color:var(--gold)">MD</strong>'
     )
-    text_logo = (
-        f'<div class="hero-logo"><img src="data:image/png;base64,{text_b64}" alt="Market Daak" style="height:56px;width:auto;display:block;margin:0 auto"></div>'
-        if text_b64 else ""
-    )
+    text_logo = ""
     footer_logo = (
         f'<img src="data:image/png;base64,{icon_b64}" alt="MD" style="height:36px;width:auto;opacity:.7">'
         if icon_b64 else ""
@@ -314,7 +335,7 @@ def landing_page_html() -> str:
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Market Daak — NSE Stock Reports on Telegram</title>
+<title>Market Dak — NSE Stock Reports on Telegram</title>
 <meta name="description" content="Instant NSE stock analysis reports in plain language. Learn as you invest. From ₹49.">
 <style>
   :root {{
@@ -427,10 +448,10 @@ def landing_page_html() -> str:
 
   /* ── Pricing ── */
   .pricing{{padding:60px 0 72px;background:#fff}}
-  .tier-grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:28px;max-width:760px;margin:0 auto}}
+  .tier-grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;max-width:1100px;margin:0 auto}}
   .tier-card{{
     border-radius:var(--r);border:2px solid var(--border);
-    padding:28px 22px;position:relative;background:#fff;transition:border-color .2s,box-shadow .2s
+    padding:22px 18px;position:relative;background:#fff;transition:border-color .2s,box-shadow .2s
   }}
   .tier-card:hover{{border-color:var(--navy);box-shadow:var(--shadow)}}
   .tier-card.featured{{border-color:var(--gold);background:linear-gradient(160deg,#fffdf5,#fff)}}
@@ -459,7 +480,7 @@ def landing_page_html() -> str:
 
   /* ── Sample Reports ── */
   .samples{{padding:72px 0;background:#fff}}
-  .sample-grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:28px;max-width:760px;margin:32px auto 0}}
+  .sample-grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;max-width:1100px;margin:32px auto 0}}
   .sample-card{{
     display:block;text-decoration:none;color:inherit;
     background:#fff;border:2px solid #e8edf5;border-radius:var(--r);
@@ -483,19 +504,21 @@ def landing_page_html() -> str:
   }}
   .sample-card--deep .sample-cta{{color:#b8861a}}
 
-  /* ── Glossary ── */
+  /* ── Glossary tabs ── */
   .glossary{{padding:72px 0;background:var(--light)}}
-  .gloss-grid{{columns:2;column-gap:20px}}
-  .gloss-cat-label{{
-    break-inside:avoid;display:flex;align-items:center;gap:8px;
-    font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;
-    margin:28px 0 10px
+  .gloss-tabs{{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:32px}}
+  .gloss-tab{{
+    padding:8px 20px;border-radius:24px;border:2px solid var(--border);
+    background:#fff;font-size:13px;font-weight:700;cursor:pointer;
+    color:var(--muted);transition:all .15s
   }}
-  .gloss-cat-label:first-child{{margin-top:0}}
-  .gloss-cat-dot{{width:8px;height:8px;border-radius:50%;flex-shrink:0}}
+  .gloss-tab:hover{{border-color:var(--navy);color:var(--navy)}}
+  .gloss-tab.active{{border-color:var(--navy);background:var(--navy);color:#fff}}
+  .gloss-panel{{display:none}}
+  .gloss-panel.active{{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}}
   .gloss-card{{
-    break-inside:avoid;background:#fff;border-radius:10px;
-    box-shadow:0 2px 12px rgba(10,36,99,.07);padding:16px;margin-bottom:12px
+    background:#fff;border-radius:10px;
+    box-shadow:0 2px 12px rgba(10,36,99,.07);padding:16px
   }}
   .gloss-header{{display:flex;align-items:center;gap:10px;margin-bottom:8px}}
   .gloss-abbr{{
@@ -508,6 +531,7 @@ def landing_page_html() -> str:
     font-size:11px;color:var(--dark);background:var(--light);
     border-radius:6px;padding:6px 10px;line-height:1.5
   }}
+  @media(max-width:640px){{.gloss-panel.active{{grid-template-columns:1fr}}}}
 
   /* ── Languages ── */
   .lang-strip{{padding:48px 0;background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff}}
@@ -539,11 +563,15 @@ def landing_page_html() -> str:
   }}
 
   /* ── Responsive ── */
+  @media(max-width:900px){{
+    .tier-grid{{grid-template-columns:repeat(2,1fr)}}
+    .sample-grid{{grid-template-columns:repeat(2,1fr)}}
+  }}
   @media(max-width:640px){{
     .steps{{grid-template-columns:1fr}}
     .tier-grid{{grid-template-columns:1fr;max-width:100%}}
     .sample-grid{{grid-template-columns:1fr}}
-    .gloss-grid{{columns:1}}
+    .gloss-panel.active{{grid-template-columns:1fr}}
     .cta-row{{flex-direction:column;align-items:center}}
     .topnav-logo span{{display:none}}
   }}
@@ -552,18 +580,18 @@ def landing_page_html() -> str:
 <body>
 
 <div class="disclaimer-bar" data-i18n="disclaimer">
-  &#9888; Market Daak is NOT a SEBI-registered Investment Adviser. Reports are for educational purposes only &mdash; not investment advice.
+  &#9888; Market Dak is NOT a SEBI-registered Investment Adviser. Reports are for educational purposes only &mdash; not investment advice.
 </div>
 
 <!-- ── Sticky nav ── -->
 <nav class="topnav">
   <a class="topnav-logo" href="#">
     {logo_icon}
-    <span>Market Daak</span>
+    <span>Market Dak</span>
   </a>
   <div class="lang-switcher">{lang_btns}</div>
   <a class="topnav-sample" href="#samples" data-i18n="sample_nav">Samples</a>
-  <a class="topnav-cta" href="https://t.me/MarketDaakBot" target="_blank" data-i18n="nav_cta">Bot &#8599;</a>
+  <a class="topnav-cta" href="https://t.me/MarketDakBot" target="_blank" data-i18n="nav_cta">Bot &#8599;</a>
 </nav>
 
 <!-- ── Hero ── -->
@@ -584,7 +612,7 @@ def landing_page_html() -> str:
       <div class="step">
         <div class="step-num">1</div>
         <h3 data-i18n="step1_title">Open the Bot</h3>
-        <p data-i18n="step1_body">Search <strong>@MarketDaakBot</strong> on Telegram or click the button above. Hit <em>Start</em> to begin.</p>
+        <p data-i18n="step1_body">Search <strong>@MarketDakBot</strong> on Telegram or click the button above. Hit <em>Start</em> to begin.</p>
       </div>
       <div class="step">
         <div class="step-num">2</div>
@@ -606,30 +634,61 @@ def landing_page_html() -> str:
   <div class="container">
     <div class="section-label" data-i18n="pricing_label">Pricing</div>
     <div class="section-title" data-i18n="pricing_title">Pick Your Depth</div>
-    <div class="section-sub" data-i18n="pricing_sub">All reports include live NSE data and plain-English explanations. No recurring charges.</div>
+    <div class="section-sub" data-i18n="pricing_sub">All reports include end-of-day NSE data and plain-English explanations. No recurring charges.</div>
     <div class="tier-grid">
+
+      <div class="tier-card" style="border-color:#0891b2">
+        <div class="tier-name" style="color:#0891b2">Know Your Company (KYC)</div>
+        <div class="tier-price">&#8377;49 <span>/ report</span></div>
+        <div class="tier-desc">Company profile in plain language &mdash; who they are, what they do, who runs it, ownership, and recent news.</div>
+        <ul class="tier-features">
+          <li><span class="tick">&#10003;</span> Business overview &amp; AI explanation</li>
+          <li><span class="tick">&#10003;</span> Board of directors &amp; management</li>
+          <li><span class="tick">&#10003;</span> Promoter / FII / DII shareholding</li>
+          <li><span class="tick">&#10003;</span> Revenue breakdown by geo &amp; segment</li>
+          <li><span class="tick">&#10003;</span> 4-year revenue &amp; profit trend</li>
+          <li><span class="tick">&#10003;</span> Key financial ratios (P/E, ROE, D/E)</li>
+          <li><span class="tick">&#10003;</span> Business strengths &amp; key risks</li>
+          <li><span class="tick">&#10003;</span> Latest 8 news headlines</li>
+        </ul>
+        <span class="tier-cmd">/report RELIANCE kyc</span>
+      </div>
 
       <div class="tier-card featured">
         <div class="tier-badge" data-i18n="pricing_popular">Most Popular</div>
-        <div class="tier-name">Full</div>
+        <div class="tier-name">Full Analysis</div>
         <div class="tier-price">&#8377;49 <span>/ report</span></div>
-        <div class="tier-desc" data-i18n="full_desc">Complete analysis &mdash; technicals, fundamentals, F&amp;O, news, and AI verdict, all explained in plain language.</div>
+        <div class="tier-desc" data-i18n="full_desc">Complete technical &amp; F&amp;O analysis &mdash; price action, momentum, news, and AI verdict in plain language.</div>
         <ul class="tier-features">
-          <li><span class="tick">&#10003;</span> Live CMP, volume &amp; change%</li>
+          <li><span class="tick">&#10003;</span> Closing price, volume &amp; change%</li>
           <li><span class="tick">&#10003;</span> RSI, MACD, trend &amp; MA stacking</li>
           <li><span class="tick">&#10003;</span> Support &amp; resistance levels</li>
           <li><span class="tick">&#10003;</span> P/E, ROE, ROCE, D/E, EPS</li>
-          <li><span class="tick">&#10003;</span> Revenue &amp; PAT growth bars</li>
-          <li><span class="tick">&#10003;</span> F&amp;O snapshot — PCR, OI, Put/Call</li>
+          <li><span class="tick">&#10003;</span> F&amp;O snapshot &mdash; PCR, OI, Put/Call</li>
           <li><span class="tick">&#10003;</span> News headlines &amp; sentiment</li>
           <li><span class="tick">&#10003;</span> AI summary, pros &amp; cons, verdict</li>
-          <li><span class="lock">&#9881;</span> Sector peers, shareholding (Deep)</li>
         </ul>
         <span class="tier-cmd">/report RELIANCE</span>
       </div>
 
-      <div class="tier-card">
-        <div class="tier-name">Deep</div>
+      <div class="tier-card" style="border-color:#27ae60">
+        <div class="tier-name" style="color:#27ae60">Fundamental Analysis</div>
+        <div class="tier-price">&#8377;79 <span>/ report</span></div>
+        <div class="tier-desc">Deep financial health check &mdash; 5-year P&amp;L trend, balance sheet, cash flow, ratios, peer comparison, and AI valuation verdict.</div>
+        <ul class="tier-features">
+          <li><span class="tick">&#10003;</span> 5-year P&amp;L trend with CAGR</li>
+          <li><span class="tick">&#10003;</span> Balance sheet &amp; cash flow analysis</li>
+          <li><span class="tick">&#10003;</span> 12 key ratios (OPM, ROE, ROCE, D/E…)</li>
+          <li><span class="tick">&#10003;</span> Sector peer comparison table</li>
+          <li><span class="tick">&#10003;</span> Shareholding pattern (promoter/FII/DII)</li>
+          <li><span class="tick">&#10003;</span> Revenue segments from annual report</li>
+          <li><span class="tick">&#10003;</span> Valuation snapshot &amp; AI verdict</li>
+        </ul>
+        <span class="tier-cmd">/report RELIANCE fundamental</span>
+      </div>
+
+      <div class="tier-card sample-card--deep" style="border-color:#e8d5a0">
+        <div class="tier-name">Deep Analysis</div>
         <div class="tier-price">&#8377;99 <span>/ report</span></div>
         <div class="tier-desc" data-i18n="deep_desc">Institutional-grade research with interactive DCF, risk gauge, sector peers, and full ownership breakdown.</div>
         <ul class="tier-features">
@@ -656,32 +715,63 @@ def landing_page_html() -> str:
     <div class="section-title" data-i18n="sample_title">Sample Reports</div>
     <div class="section-sub" data-i18n="sample_sub">Actual reports generated for INFY. Click to open in a new tab &mdash; no payment required.</div>
     <div class="sample-grid">
+
+      <a class="sample-card" href="/sample/kyc" data-sample-tier="kyc" target="_blank" rel="noopener" style="border-color:#bee3f8">
+        <div class="sample-badge" style="background:#0891b2">KYC Report</div>
+        <div class="sample-ticker">INFY</div>
+        <div class="sample-price" style="color:#0891b2">₹49</div>
+        <div class="sample-includes">
+          <div>🏢 Business overview &amp; what they do</div>
+          <div>👥 Board of directors (Nandan, Salil…)</div>
+          <div>📊 Promoter / FII / DII ownership</div>
+          <div>🌍 Revenue segments (geo &amp; business)</div>
+          <div>📰 Latest 8 news headlines</div>
+        </div>
+        <div class="sample-cta" style="color:#0891b2" data-i18n="sample_cta">Open Sample &#8599;</div>
+      </a>
+
       <a class="sample-card" href="/sample/full" data-sample-tier="full" target="_blank" rel="noopener">
         <div class="sample-badge" data-i18n="sample_full_badge">Full Report</div>
         <div class="sample-ticker">INFY</div>
         <div class="sample-price">₹49</div>
         <div class="sample-includes" data-i18n="sample_full_inc">
-          <div>📊 Live quote &amp; technicals</div>
+          <div>📊 End-of-day price &amp; technical indicators</div>
           <div>📰 Latest news &amp; sentiment</div>
           <div>💹 F&amp;O snapshot (PCR, OI, Max Pain)</div>
-          <div>🤖 AI narrative summary</div>
-          <div>📈 Fundamentals &amp; financial ratios</div>
+          <div>🤖 AI narrative &amp; verdict</div>
+          <div>📈 Financial ratios</div>
         </div>
         <div class="sample-cta" data-i18n="sample_cta">Open Sample &#8599;</div>
       </a>
+
+      <a class="sample-card" href="/sample/fundamental" data-sample-tier="fundamental" target="_blank" rel="noopener" style="border-color:#c6f6d5">
+        <div class="sample-badge" style="background:#27ae60">Fundamental Report</div>
+        <div class="sample-ticker">INFY</div>
+        <div class="sample-price" style="color:#27ae60">₹79</div>
+        <div class="sample-includes">
+          <div>📉 5-year P&amp;L, balance sheet, cash flow</div>
+          <div>📊 12 financial ratios with benchmarks</div>
+          <div>🏢 Peer comparison table</div>
+          <div>🌍 Revenue segments from annual report</div>
+          <div>🤖 AI valuation verdict</div>
+        </div>
+        <div class="sample-cta" style="color:#27ae60" data-i18n="sample_cta">Open Sample &#8599;</div>
+      </a>
+
       <a class="sample-card sample-card--deep" href="/sample/deep" data-sample-tier="deep" target="_blank" rel="noopener">
         <div class="sample-badge sample-badge--deep" data-i18n="sample_deep_badge">Deep Report</div>
         <div class="sample-ticker">INFY</div>
         <div class="sample-price">₹99</div>
         <div class="sample-includes" data-i18n="sample_deep_inc">
           <div>✅ Everything in Full, plus:</div>
-          <div>📉 Candlestick chart (6 months)</div>
+          <div>📉 Candlestick chart (3 months)</div>
           <div>🏢 Sector peer comparison</div>
           <div>👥 Shareholding trend (FII/DII/MF)</div>
           <div>🔢 Interactive DCF calculator</div>
         </div>
         <div class="sample-cta" data-i18n="sample_cta">Open Sample &#8599;</div>
       </a>
+
     </div>
   </div>
 </section>
@@ -692,9 +782,7 @@ def landing_page_html() -> str:
     <div class="section-label" data-i18n="gloss_label">Financial Literacy</div>
     <div class="section-title" data-i18n="gloss_title">Terms Used in Every Report</div>
     <div class="section-sub" data-i18n="gloss_sub">Every number in your report is explained inline — but here is the full glossary for reference.</div>
-    <div class="gloss-grid">
-      {glossary_cards}
-    </div>
+    {glossary_cards}
   </div>
 </section>
 
@@ -747,7 +835,7 @@ def landing_page_html() -> str:
       </div>
       <div class="faq-item">
         <div class="faq-q" data-i18n="faq5_q">What payment methods are accepted?</div>
-        <div class="faq-a" data-i18n="faq5_a">UPI, credit/debit cards, net banking, and wallets &mdash; via Razorpay. Market Daak never sees your card details.</div>
+        <div class="faq-a" data-i18n="faq5_a">UPI, credit/debit cards, net banking, and wallets &mdash; via Razorpay. Market Dak never sees your card details.</div>
       </div>
       <div class="faq-item">
         <div class="faq-q" data-i18n="faq6_q">What if I don't receive my report?</div>
@@ -755,7 +843,7 @@ def landing_page_html() -> str:
       </div>
       <div class="faq-item">
         <div class="faq-q" data-i18n="faq7_q">Is this SEBI-registered investment advice?</div>
-        <div class="faq-a" data-i18n="faq7_a">No. Market Daak is not a SEBI-registered Adviser. Reports are for educational and informational purposes only. Always consult a registered professional.</div>
+        <div class="faq-a" data-i18n="faq7_a">No. Market Dak is not a SEBI-registered Adviser. Reports are for educational and informational purposes only. Always consult a registered professional.</div>
       </div>
     </div>
   </div>
@@ -764,11 +852,11 @@ def landing_page_html() -> str:
 <!-- ── Footer ── -->
 <footer class="footer">
   <div class="footer-logo">{footer_logo}</div>
-  <div class="footer-top">Market Daak &nbsp;&bull;&nbsp; marketdaak.in</div>
-  <div data-i18n="footer_sub">NSE stock reports via Telegram &nbsp;&bull;&nbsp; Data: Zerodha Kite, Screener.in, yfinance</div>
+  <div class="footer-top">Market Dak &nbsp;&bull;&nbsp; marketdak.in</div>
+  <div data-i18n="footer_sub">NSE stock reports via Telegram &nbsp;&bull;&nbsp; Data: NSE bhavcopy, Screener.in, yfinance</div>
   <div style="margin-top:8px">
     <span data-i18n="footer_legal">&#9888; NOT investment advice &nbsp;&bull;&nbsp; Not SEBI registered</span>
-    &nbsp;&bull;&nbsp; <a href="https://t.me/MarketDaakBot" target="_blank">@MarketDaakBot</a>
+    &nbsp;&bull;&nbsp; <a href="https://t.me/MarketDakBot" target="_blank">@MarketDakBot</a>
   </div>
 </footer>
 

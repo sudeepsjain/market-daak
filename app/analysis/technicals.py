@@ -1,7 +1,7 @@
 """
 Technicals calculator — pure pandas/numpy, no pandas-ta dependency.
 
-Takes OHLC history (list of dicts from kite_client.get_ohlc_history)
+Takes OHLC history (list of dicts from app.data.market.get_ohlc_history)
 and returns a dict of indicators used in the report.
 """
 

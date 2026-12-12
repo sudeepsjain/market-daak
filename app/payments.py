@@ -57,7 +57,7 @@ def create_payment_link(
         "description": description,
         "reference_id": order["id"],
         "notify": {"sms": False, "email": False},
-        "callback_url": "https://t.me/MarketDaakBot",
+        "callback_url": "https://t.me/MarketDakBot",
         "callback_method": "get",
         "notes": {
             "ticker": ticker,
